@@ -50,6 +50,7 @@ jobs:
             clang_target: ""
             deploy_target: ""
             smoke: true
+            uv_smoke: true
           - os: windows-11-arm
             plat_tag: win_arm64
             binary: rsnews.exe
@@ -64,6 +65,7 @@ jobs:
             clang_target: ""
             deploy_target: ""
             smoke: true
+            uv_smoke: true
           - os: windows-latest
             plat_tag: win32
             binary: rsnews.exe
@@ -93,6 +95,7 @@ jobs:
             clang_target: ""
             deploy_target: "11.0"
             smoke: true
+            uv_smoke: true
           # --- Linux manylinux2014 (glibc) ---
           - os: ubuntu-latest
             plat_tag: manylinux2014_x86_64
@@ -108,6 +111,7 @@ jobs:
             clang_target: ""
             deploy_target: ""
             smoke: true
+            uv_smoke: true
           - os: ubuntu-latest
             plat_tag: manylinux2014_aarch64
             binary: rsnews
@@ -481,8 +485,24 @@ jobs:
           fi
           uv build --wheel --out-dir dist
 
-      - name: Smoke test wheel (native legs)
+      - name: Smoke test bundled binary (native legs)
         if: matrix.smoke
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, zipfile, pathlib
+          wheel = sorted(glob.glob("dist/*.whl"))[0]
+          dest = pathlib.Path(".smoke-wheel")
+          zipfile.ZipFile(wheel).extractall(dest)
+          print("extracted:", wheel)
+          PY
+          BIN="$(find .smoke-wheel -path '*rsnews/_bin/rsnews*' -type f | head -n 1)"
+          echo "bundled binary: $BIN"
+          chmod +x "$BIN" 2>/dev/null || true
+          "$BIN" --version
+
+      - name: Smoke test wheel import (matching legs)
+        if: matrix.uv_smoke
         shell: bash
         run: |
           uv run --no-project --python 3.12 --with dist/*.whl \
