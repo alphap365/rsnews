@@ -4,6 +4,26 @@ All notable changes to rsnews are recorded here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] - 2026-12-25
+
+### Added
+
+- Parallelism throughout the sync core: parallel Google decode
+  resolution, pipeline enrichment (scoped threads), and cluster
+  similarity (order-preserving).
+- Faster cluster prefilters (exact quick-ratio/length bounds) and
+  byte-scan decode-parameter extraction; two-phase Google decode
+  (embedded-token first, online only for final stories) with the
+  direct final-page URL.
+- JSON-LD publish-date selection prefers the earliest plausible
+  article-block `datePublished`.
+
+### Performance
+
+- Offline pipeline vs Python implementation: ~15x (164 ms vs
+  2,495 ms per iteration on the 300-article benchmark).
+- Live Google search: ~3.3s median with publisher URLs decoded.
+
 ## [0.1.0] - 2026-12-25
 
 First standalone release of the pure-Rust news toolkit.
