@@ -1,0 +1,253 @@
+# Platform wheel builds, triggered by version tags (v*) or manually.
+# uv-native: setup-uv provides uv + Python; wheels are built with
+# `uv build` (setuptools backend stamps the platform tag from
+# RSNEWS_PLATFORM_TAG) after cargo builds the binary for each target.
+# Native desktop legs smoke-test the wheel; Android/iOS and cross legs
+# verify wheel contents only (their binaries can't execute on the CI
+# host — see docs/ARCHITECTURE.md packaging notes).
+name: Build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rsnews-wheels-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  wheels:
+    name: Wheel ${{ matrix.plat_tag }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            plat_tag: win_amd64
+            binary: rsnews.exe
+            target: ""
+            linker_env: ""
+            linker_cmd: ""
+            apt: ""
+            ndk: false
+            smoke: true
+          - os: ubuntu-latest
+            plat_tag: manylinux_2_28_x86_64
+            binary: rsnews
+            target: ""
+            linker_env: ""
+            linker_cmd: ""
+            apt: ""
+            ndk: false
+            smoke: true
+          - os: ubuntu-latest
+            plat_tag: manylinux_2_28_aarch64
+            binary: rsnews
+            target: aarch64-unknown-linux-gnu
+            linker_env: CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER
+            linker_cmd: aarch64-linux-gnu-gcc
+            apt: aarch64
+            ndk: false
+            smoke: false
+          - os: macos-latest
+            plat_tag: macosx_11_0_arm64
+            binary: rsnews
+            target: ""
+            linker_env: ""
+            linker_cmd: ""
+            apt: ""
+            ndk: false
+            smoke: true
+          - os: macos-latest
+            plat_tag: macosx_11_0_x86_64
+            binary: rsnews
+            target: x86_64-apple-darwin
+            linker_env: ""
+            linker_cmd: ""
+            apt: ""
+            ndk: false
+            smoke: false
+          - os: ubuntu-latest
+            plat_tag: android_30_arm64_v8a
+            binary: rsnews
+            target: aarch64-linux-android
+            linker_env: CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER
+            linker_cmd: aarch64-linux-android30-clang
+            apt: ""
+            ndk: true
+            smoke: false
+          - os: ubuntu-latest
+            plat_tag: android_30_x86_64
+            binary: rsnews
+            target: x86_64-linux-android
+            linker_env: CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER
+            linker_cmd: x86_64-linux-android30-clang
+            apt: ""
+            ndk: true
+            smoke: false
+          - os: macos-latest
+            plat_tag: ios_18_0_arm64
+            binary: rsnews
+            target: aarch64-apple-ios
+            linker_env: ""
+            linker_cmd: ""
+            apt: ""
+            ndk: false
+            smoke: false
+          - os: macos-latest
+            plat_tag: ios_18_0_x86_64_simulator
+            binary: rsnews
+            target: x86_64-apple-ios
+            linker_env: ""
+            linker_cmd: ""
+            apt: ""
+            ndk: false
+            smoke: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install Python
+        run: uv python install 3.12
+
+      - name: Enforce tag/version agreement
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          uv run --no-project python - <<'PY'
+          import os, sys, tomllib
+          tag = os.environ["TAG"]
+          assert tag.startswith("v"), f"tag must start with 'v': {tag!r}"
+          py_ver = tomllib.load(open("pyproject.toml", "rb"))["project"]["version"]
+          cargo_ver = tomllib.load(open("Cargo.toml", "rb"))["package"]["version"]
+          want = tag[1:]
+          if not (py_ver == cargo_ver == want):
+              sys.exit(f"version mismatch: tag={want} pyproject={py_ver} Cargo.toml={cargo_ver}")
+          print(f"tag/version agreement OK: {want}")
+          PY
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Add Rust target
+        if: matrix.target != ''
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Install aarch64 cross linker
+        if: matrix.apt == 'aarch64'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+
+      - name: Install Android NDK
+        if: matrix.ndk
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+          add-to-path: false
+
+      - name: Build rsnews binary and wheel
+        shell: bash
+        env:
+          RSNEWS_PLATFORM_TAG: ${{ matrix.plat_tag }}
+          BIN: ${{ matrix.binary }}
+          TARGET: ${{ matrix.target }}
+          LINKER_ENV: ${{ matrix.linker_env }}
+          LINKER_CMD: ${{ matrix.linker_cmd }}
+          NDK_PATH: ${{ steps.ndk.outputs.android-ndk-path }}
+        run: |
+          if [ -n "$LINKER_ENV" ]; then
+            if [ -n "$NDK_PATH" ]; then
+              LINKER_FULL="$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/$LINKER_CMD"
+            else
+              LINKER_FULL="$LINKER_CMD"
+            fi
+            export "$LINKER_ENV=$LINKER_FULL"
+          fi
+          CARGO_ARGS=(build --release --bin rsnews)
+          BIN_PATH="target/release/$BIN"
+          if [ -n "$TARGET" ]; then
+            CARGO_ARGS+=(--target "$TARGET")
+            BIN_PATH="target/$TARGET/release/$BIN"
+          fi
+          cargo "${CARGO_ARGS[@]}"
+          mkdir -p python/rsnews/_bin
+          cp "$BIN_PATH" "python/rsnews/_bin/$BIN"
+          uv build --wheel --out-dir dist
+
+      - name: Smoke test wheel (native legs)
+        if: matrix.smoke
+        shell: bash
+        run: |
+          uv run --no-project --python 3.12 --with dist/*.whl \
+            python -c "import rsnews; print(rsnews.__version__, rsnews.binary_path())"
+          uv run --no-project --python 3.12 --with dist/*.whl rsnews --version
+
+      - name: Verify wheel contents (cross/mobile legs)
+        if: ${{ !matrix.smoke }}
+        shell: bash
+        run: |
+          uv run --no-project --python 3.12 python - <<'PY'
+          import glob, zipfile
+          wheel = sorted(glob.glob("dist/*.whl"))[0]
+          names = zipfile.ZipFile(wheel).namelist()
+          assert any(n.endswith("rsnews/_bin/rsnews") or n.endswith("rsnews/_bin/rsnews.exe") for n in names), names
+          print("wheel contents OK:", wheel)
+          PY
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rsnews-wheel-${{ matrix.plat_tag }}
+          path: dist/*.whl
+          if-no-files-found: error
+          retention-days: 7
+
+  sdist:
+    name: Build sdist
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Install Python
+        run: uv python install 3.12
+      - name: Enforce tag/version agreement
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          uv run --no-project python - <<'PY'
+          import os, sys, tomllib
+          tag = os.environ["TAG"]
+          assert tag.startswith("v"), f"tag must start with 'v': {tag!r}"
+          py_ver = tomllib.load(open("pyproject.toml", "rb"))["project"]["version"]
+          cargo_ver = tomllib.load(open("Cargo.toml", "rb"))["package"]["version"]
+          want = tag[1:]
+          if not (py_ver == cargo_ver == want):
+              sys.exit(f"version mismatch: tag={want} pyproject={py_ver} Cargo.toml={cargo_ver}")
+          print(f"tag/version agreement OK: {want}")
+          PY
+
+      - name: Build sdist
+        run: uv build --sdist --out-dir dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rsnews-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7

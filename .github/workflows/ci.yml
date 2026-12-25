@@ -1,0 +1,79 @@
+# CI: Rust tests on all desktop OSes, Python wrapper checks (ruff/ty),
+# and import smoke across supported Python versions (3.11+).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cargo test
+        run: cargo test
+      - name: Cargo test (mcp feature, ubuntu)
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo test --features mcp
+
+  python:
+    name: Python ${{ matrix.python }} import smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Install Python
+        run: uv python install ${{ matrix.python }}
+      - name: Sync dev environment
+        run: uv sync --python ${{ matrix.python }}
+      - name: Import smoke (source tree, no binary needed)
+        run: uv run python -c "import sys; sys.path.insert(0, 'python'); import rsnews; print(rsnews.__version__)"
+
+  lint:
+    name: Ruff + ty
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Install Python
+        run: uv python install 3.12
+      - name: Sync dev environment
+        run: uv sync --python 3.12
+      - name: Version consistency (pyproject == Cargo.toml)
+        run: >-
+          uv run python -c "import tomllib;
+          py = tomllib.load(open('pyproject.toml','rb'))['project']['version'];
+          ca = tomllib.load(open('Cargo.toml','rb'))['package']['version'];
+          assert py == ca, f'version mismatch: pyproject={py} Cargo.toml={ca}';
+          print(f'versions agree: {py}')"
+      - name: Ruff
+        run: uv run ruff check python scripts setup.py examples/python
+      - name: Ty type check
+        run: uv run ty check

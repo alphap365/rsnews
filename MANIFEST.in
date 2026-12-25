@@ -1,0 +1,4 @@
+# The bundled binary is built per-platform (scripts/build_wheel.py);
+# never ship a host binary inside the sdist.
+prune python/rsnews/_bin
+global-exclude *.pyc

@@ -1,0 +1,103 @@
+# Manual publishing to PyPI, built from the tag inside this workflow
+# (via the reusable build workflow — never trusts pre-built assets).
+# First release goes straight to PyPI (no TestPyPI stage).
+#
+# One-time setup (trusted publishing, no API tokens in CI):
+#   pypi.org: pending publisher — owner/repo of this repository,
+#     workflow `publish.yml`, environment `pypi`
+name: Publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Git tag to publish (e.g. v0.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate tag and versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Install Python
+        run: uv python install 3.12
+
+      - name: Enforce tag/version agreement
+        id: check
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          uv run --no-project --with packaging python - <<'PY'
+          import os, sys, tomllib
+          from packaging.version import InvalidVersion, Version
+
+          tag = os.environ["TAG"]
+          if not tag.startswith("v"):
+              sys.exit(f"Refusing: tag must start with 'v', got {tag!r}")
+
+          py_ver = tomllib.load(open("pyproject.toml", "rb"))["project"]["version"]
+          cargo_ver = tomllib.load(open("Cargo.toml", "rb"))["package"]["version"]
+          try:
+              v_py, v_cargo, v_tag = Version(py_ver), Version(cargo_ver), Version(tag[1:])
+          except InvalidVersion as e:
+              sys.exit(f"Invalid version: {e}")
+          if not (v_py == v_cargo == v_tag):
+              sys.exit(
+                  f"version mismatch: tag={v_tag} pyproject={v_py} Cargo.toml={v_cargo}"
+              )
+          if v_py.is_prerelease or v_py.is_devrelease:
+              sys.exit(
+                  f"Refusing: pre-release {v_py} cannot be published to PyPI "
+                  "from this workflow; publish a stable version instead."
+              )
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"version={v_py}\n")
+          print(f"Will publish {v_py} to PyPI.")
+          PY
+
+  build:
+    name: Build distributions from tag
+    needs: validate
+    uses: ./.github/workflows/build.yml
+
+  publish-pypi:
+    name: Publish to PyPI
+    needs: [validate, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Configure this environment in Settings → Environments with a
+    # "Required reviewers" gate. This is the last line of defence before
+    # production — do not remove the approval requirement.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/rsnews/
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: rsnews-*
+          path: dist
+          merge-multiple: true
+
+      - uses: pypa/gh-action-pypi-publish@release/v1

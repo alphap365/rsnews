@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools>=70"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rsnews"
+version = "0.1.0"
+description = "Python wrapper for the rsnews pure-Rust news toolkit (binary bundled per-platform)"
+readme = "README.md"
+authors = [{name = "ARAJIT PAUL", email = "arajitpaul2010@gmail.com"}]
+license = {text = "MIT OR Apache-2.0"}
+requires-python = ">=3.11"
+keywords = ["news", "rss", "google-news", "article-extraction", "rust"]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/alphap365/rsnews"
+Repository = "https://github.com/alphap365/rsnews"
+
+[project.scripts]
+rsnews = "rsnews._cli:main"
+
+[tool.setuptools.packages.find]
+where = ["python"]
+
+[tool.setuptools.package-data]
+rsnews = ["_bin/*"]
+
+# Dev tooling is uv-managed: `uv sync` installs ruff/ty/build into .venv
+# (package=false: the project itself is distributed as platform wheels
+# with the Rust binary bundled - see scripts/build_wheel.py).
+# Unified local cache dir: ruff cache-dir below; uv: UV_CACHE_DIR=
+# .cache/uv; ty: TY_CACHE_DIR=.cache/ty; bytecode: PYTHONPYCACHEPREFIX
+# =<abs>/.cache/pycache (see docs/ARCHITECTURE.md).
+
+[dependency-groups]
+dev = [
+    "build>=1.0",
+    "ruff>=0.17.6",
+    "ty>=0.0.107",
+]
+
+[tool.uv]
+package = false
+[tool.ruff]
+target-version = "py311"
+cache-dir = ".cache/ruff"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[tool.ty.environment]
+python-version = "3.11"
+
+[tool.ty.rules]
+import-not-found = "ignore"
+
+[tool.ty.src]
+include = ["python/rsnews"]

@@ -1,0 +1,9 @@
+/target
+**/*.rs.bk
+/dist/
+/python/rsnews/_bin/
+/.cache/
+__pycache__/
+.venv/
+/build/
+*.egg-info/

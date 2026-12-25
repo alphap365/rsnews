@@ -1,0 +1,70 @@
+[package]
+name = "rsnews"
+version = "0.1.0"
+edition = "2024"
+# 1.89 floor comes from feed-rs's uuid dependency (uuid 1.30).
+rust-version = "1.89"
+description = "News fetching, extraction, ranking and clustering (pure-Rust dependencies)"
+default-run = "rsnews"
+repository = "https://github.com/alphap365/rsnews"
+homepage = "https://github.com/alphap365/rsnews"
+license = "MIT OR Apache-2.0"
+
+# Pure-Rust crates only (rustls TLS, no openssl-sys / libxml FFI).
+# Migration map and phases: see docs/ARCHITECTURE.md. Dependencies are added
+# phase by phase as each hand-rolled module is replaced.
+[dependencies]
+base64 = "0.23.1"
+# std only: feeds carry offsets/abbreviations, no IANA tz database needed
+# (also avoids jiff's Windows tz-syscall import libraries).
+jiff = { version = "1.1.1", default-features = false, features = ["std"] }
+percent-encoding = "2.3.2"
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+unicode-normalization = "0.1.26"
+unicode_categories = "0.1.1"
+# ureq over rustls with the `ring` provider (installed at runtime below):
+# avoids ureq's default aws-lc-rs (C/CMake build). gzip decoding included.
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+url = "2.5.9"
+scraper = "0.29.0"
+feed-rs = "3.1.0"
+fancy-regex = "0.22.0"
+clap = { version = "4.6.10", features = ["derive"] }
+redb = "4.1.0"
+rmcp = { version = "3.17.0", optional = true, default-features = false, features = ["server", "transport-io", "macros"] }
+tokio = { version = "1", optional = true, features = ["rt-multi-thread", "macros"] }
+encoding_rs = "0.8.44"
+whatlang = "0.18.0"
+
+# Mirrors the Python extras (pyproject [project.optional-dependencies]):
+# js = Playwright rendering (no pure-Rust equivalent; stays Unsupported),
+# nlp = whatlang/BM25 helpers, mcp = rmcp server, tui = ratatui front-end.
+[features]
+default = []
+js = []
+nlp = []
+mcp = ["dep:rmcp", "dep:tokio"]
+tui = []
+
+[lib]
+name = "rsnews"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rsnews"
+path = "src/main.rs"
+
+[[bin]]
+name = "rsnews-mcp"
+path = "src/bin/rsnews_mcp.rs"
+required-features = ["mcp"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[profile.test]
+opt-level = 1
