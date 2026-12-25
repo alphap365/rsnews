@@ -90,11 +90,12 @@ pipeline stories. Undecodable links fall back to the raw URL.
 
   | Platform | Arch | Wheel tag |
   |---|---|---|
-  | Windows | x86_64 | `win_amd64` |
-  | Linux | x86_64 / aarch64 | `manylinux_2_28_x86_64` / `_aarch64` |
-  | macOS | arm64 / x86_64 | `macosx_11_0_arm64` / `_x86_64` |
-  | Android | arm64-v8a / armeabi-v7a / x86_64 / x86 (API 35+) | `android_35_arm64_v8a` / `android_35_armeabi_v7a` / `android_35_x86_64` / `android_35_x86` |
-  | iOS | arm64 device / arm64+x86_64 simulator (18+) | `ios_18_0_arm64` / `ios_18_0_arm64_simulator` / `ios_18_0_x86_64_simulator` |
+  | Windows | x86_64 / ARM64 / x86 | `win_amd64` / `win_arm64` / `win32` |
+  | macOS | universal2 (x86_64 + arm64, min 11.0) | `macosx_11_0_universal2` |
+  | Linux glibc | x86_64, aarch64, armv7l, i686, ppc64le, s390x | `manylinux2014_*` |
+  | Linux musl | x86_64, aarch64, armv7l, i686 | `musllinux_1_2_*` |
+  | Android | arm64-v8a, armeabi-v7a, x86_64, x86 (API 24+) | `android_24_*` |
+  | iOS | arm64 device, arm64+x86_64 simulator (17.0+) | `ios_17_0_arm64_iphoneos`, `ios_17_0_*_iphonesimulator` |
 
   Android/iOS legs are best-effort CI artifacts: mobile sandboxes may
   block executing a bundled binary from package data (Termux on Android

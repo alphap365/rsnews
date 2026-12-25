@@ -1,9 +1,15 @@
 # Platform wheel builds, triggered by version tags (v*) or manually.
-# uv-native: setup-uv provides uv + Python; the wheel is built with
+# uv-native: setup-uv provides uv + Python; wheels are built with
 # `uv build` (setuptools backend stamps the platform tag from
-# RSNEWS_PLATFORM_TAG) after cargo builds the binary for that target.
-# Android legs cross-compile with NDK r28c clang wrappers (API 35);
-# iOS legs use the Xcode SDK via xcrun (deployment target 18.0).
+# RSNEWS_PLATFORM_TAG) after cargo builds the binary for each target.
+#
+# Matrix (per packaging guide):
+#   Windows    win_amd64, win_arm64, win32 (MSVC)
+#   macOS      macosx_11_0_universal2 (x86_64 + arm64 via lipo, min 11.0)
+#   Linux      manylinux2014 (glibc 2.17): x86_64, aarch64, armv7l, i686,
+#              ppc64le, s390x — apt cross gcc; musllinux_1_2 via cargo-zigbuild
+#   Android    API 24+: arm64-v8a, armeabi-v7a, x86_64, x86 (NDK r28c clang)
+#   iOS        17.0+: arm64 iphoneos, arm64/x86_64 iphonesimulator (Xcode SDK)
 # Native legs smoke-test the wheel; cross/mobile legs verify contents.
 name: Build
 
@@ -29,6 +35,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # --- Windows ---
           - os: windows-latest
             plat_tag: win_amd64
             binary: rsnews.exe
@@ -37,129 +44,296 @@ jobs:
             linker_cmd: ""
             apt: ""
             ndk: false
+            zigbuild: false
+            universal: false
             sdk: ""
             clang_target: ""
+            deploy_target: ""
             smoke: true
-          - os: ubuntu-latest
-            plat_tag: manylinux_2_28_x86_64
+          - os: windows-11-arm
+            plat_tag: win_arm64
+            binary: rsnews.exe
+            target: ""
+            linker_env: ""
+            linker_cmd: ""
+            apt: ""
+            ndk: false
+            zigbuild: false
+            universal: false
+            sdk: ""
+            clang_target: ""
+            deploy_target: ""
+            smoke: true
+          - os: windows-latest
+            plat_tag: win32
+            binary: rsnews.exe
+            target: i686-pc-windows-msvc
+            linker_env: ""
+            linker_cmd: ""
+            apt: ""
+            ndk: false
+            zigbuild: false
+            universal: false
+            sdk: ""
+            clang_target: ""
+            deploy_target: ""
+            smoke: true
+          # --- macOS universal2 ---
+          - os: macos-latest
+            plat_tag: macosx_11_0_universal2
             binary: rsnews
             target: ""
             linker_env: ""
             linker_cmd: ""
             apt: ""
             ndk: false
+            zigbuild: false
+            universal: true
             sdk: ""
             clang_target: ""
+            deploy_target: "11.0"
+            smoke: true
+          # --- Linux manylinux2014 (glibc) ---
+          - os: ubuntu-latest
+            plat_tag: manylinux2014_x86_64
+            binary: rsnews
+            target: ""
+            linker_env: ""
+            linker_cmd: ""
+            apt: ""
+            ndk: false
+            zigbuild: false
+            universal: false
+            sdk: ""
+            clang_target: ""
+            deploy_target: ""
             smoke: true
           - os: ubuntu-latest
-            plat_tag: manylinux_2_28_aarch64
+            plat_tag: manylinux2014_aarch64
             binary: rsnews
             target: aarch64-unknown-linux-gnu
             linker_env: CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER
             linker_cmd: aarch64-linux-gnu-gcc
-            apt: aarch64
+            apt: gcc-aarch64-linux-gnu
             ndk: false
+            zigbuild: false
+            universal: false
             sdk: ""
             clang_target: ""
-            smoke: false
-          - os: macos-latest
-            plat_tag: macosx_11_0_arm64
-            binary: rsnews
-            target: ""
-            linker_env: ""
-            linker_cmd: ""
-            apt: ""
-            ndk: false
-            sdk: ""
-            clang_target: ""
-            smoke: true
-          - os: macos-latest
-            plat_tag: macosx_11_0_x86_64
-            binary: rsnews
-            target: x86_64-apple-darwin
-            linker_env: ""
-            linker_cmd: ""
-            apt: ""
-            ndk: false
-            sdk: ""
-            clang_target: ""
+            deploy_target: ""
             smoke: false
           - os: ubuntu-latest
-            plat_tag: android_35_arm64_v8a
+            plat_tag: manylinux2014_armv7l
+            binary: rsnews
+            target: armv7-unknown-linux-gnueabihf
+            linker_env: CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER
+            linker_cmd: arm-linux-gnueabihf-gcc
+            apt: gcc-arm-linux-gnueabihf
+            ndk: false
+            zigbuild: false
+            universal: false
+            sdk: ""
+            clang_target: ""
+            deploy_target: ""
+            smoke: false
+          - os: ubuntu-latest
+            plat_tag: manylinux2014_i686
+            binary: rsnews
+            target: i686-unknown-linux-gnu
+            linker_env: CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_LINKER
+            linker_cmd: i686-linux-gnu-gcc
+            apt: gcc-i686-linux-gnu
+            ndk: false
+            zigbuild: false
+            universal: false
+            sdk: ""
+            clang_target: ""
+            deploy_target: ""
+            smoke: false
+          - os: ubuntu-latest
+            plat_tag: manylinux2014_ppc64le
+            binary: rsnews
+            target: powerpc64le-unknown-linux-gnu
+            linker_env: CARGO_TARGET_POWERPC64LE_UNKNOWN_LINUX_GNU_LINKER
+            linker_cmd: powerpc64le-linux-gnu-gcc
+            apt: gcc-powerpc64le-linux-gnu
+            ndk: false
+            zigbuild: false
+            universal: false
+            sdk: ""
+            clang_target: ""
+            deploy_target: ""
+            smoke: false
+          - os: ubuntu-latest
+            plat_tag: manylinux2014_s390x
+            binary: rsnews
+            target: s390x-unknown-linux-gnu
+            linker_env: CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_LINKER
+            linker_cmd: s390x-linux-gnu-gcc
+            apt: gcc-s390x-linux-gnu
+            ndk: false
+            zigbuild: false
+            universal: false
+            sdk: ""
+            clang_target: ""
+            deploy_target: ""
+            smoke: false
+          # --- Linux musllinux_1_2 (cargo-zigbuild) ---
+          - os: ubuntu-latest
+            plat_tag: musllinux_1_2_x86_64
+            binary: rsnews
+            target: x86_64-unknown-linux-musl
+            linker_env: ""
+            linker_cmd: ""
+            apt: ""
+            ndk: false
+            zigbuild: true
+            universal: false
+            sdk: ""
+            clang_target: ""
+            deploy_target: ""
+            smoke: true
+          - os: ubuntu-latest
+            plat_tag: musllinux_1_2_aarch64
+            binary: rsnews
+            target: aarch64-unknown-linux-musl
+            linker_env: ""
+            linker_cmd: ""
+            apt: ""
+            ndk: false
+            zigbuild: true
+            universal: false
+            sdk: ""
+            clang_target: ""
+            deploy_target: ""
+            smoke: false
+          - os: ubuntu-latest
+            plat_tag: musllinux_1_2_armv7l
+            binary: rsnews
+            target: armv7-unknown-linux-musleabihf
+            linker_env: ""
+            linker_cmd: ""
+            apt: ""
+            ndk: false
+            zigbuild: true
+            universal: false
+            sdk: ""
+            clang_target: ""
+            deploy_target: ""
+            smoke: false
+          - os: ubuntu-latest
+            plat_tag: musllinux_1_2_i686
+            binary: rsnews
+            target: i686-unknown-linux-musl
+            linker_env: ""
+            linker_cmd: ""
+            apt: ""
+            ndk: false
+            zigbuild: true
+            universal: false
+            sdk: ""
+            clang_target: ""
+            deploy_target: ""
+            smoke: false
+          # --- Android (API 24+, NDK r28c clang wrappers) ---
+          - os: ubuntu-latest
+            plat_tag: android_24_arm64_v8a
             binary: rsnews
             target: aarch64-linux-android
             linker_env: CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER
-            linker_cmd: aarch64-linux-android35-clang
+            linker_cmd: aarch64-linux-android24-clang
             apt: ""
             ndk: true
+            zigbuild: false
+            universal: false
             sdk: ""
             clang_target: ""
+            deploy_target: ""
             smoke: false
           - os: ubuntu-latest
-            plat_tag: android_35_x86_64
-            binary: rsnews
-            target: x86_64-linux-android
-            linker_env: CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER
-            linker_cmd: x86_64-linux-android35-clang
-            apt: ""
-            ndk: true
-            sdk: ""
-            clang_target: ""
-            smoke: false
-          - os: ubuntu-latest
-            plat_tag: android_35_armeabi_v7a
+            plat_tag: android_24_armeabi_v7a
             binary: rsnews
             target: armv7-linux-androideabi
             linker_env: CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER
-            linker_cmd: armv7a-linux-androideabi35-clang
+            linker_cmd: armv7a-linux-androideabi24-clang
             apt: ""
             ndk: true
+            zigbuild: false
+            universal: false
             sdk: ""
             clang_target: ""
+            deploy_target: ""
             smoke: false
           - os: ubuntu-latest
-            plat_tag: android_35_x86
+            plat_tag: android_24_x86_64
+            binary: rsnews
+            target: x86_64-linux-android
+            linker_env: CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER
+            linker_cmd: x86_64-linux-android24-clang
+            apt: ""
+            ndk: true
+            zigbuild: false
+            universal: false
+            sdk: ""
+            clang_target: ""
+            deploy_target: ""
+            smoke: false
+          - os: ubuntu-latest
+            plat_tag: android_24_x86
             binary: rsnews
             target: i686-linux-android
             linker_env: CARGO_TARGET_I686_LINUX_ANDROID_LINKER
-            linker_cmd: i686-linux-android35-clang
+            linker_cmd: i686-linux-android24-clang
             apt: ""
             ndk: true
+            zigbuild: false
+            universal: false
             sdk: ""
             clang_target: ""
+            deploy_target: ""
             smoke: false
+          # --- iOS 17.0+ (Xcode SDK via xcrun) ---
           - os: macos-latest
-            plat_tag: ios_18_0_arm64
+            plat_tag: ios_17_0_arm64_iphoneos
             binary: rsnews
             target: aarch64-apple-ios
             linker_env: ""
             linker_cmd: ""
             apt: ""
             ndk: false
+            zigbuild: false
+            universal: false
             sdk: iphoneos
-            clang_target: aarch64-apple-ios18.0
+            clang_target: aarch64-apple-ios17.0
+            deploy_target: ""
             smoke: false
           - os: macos-latest
-            plat_tag: ios_18_0_arm64_simulator
+            plat_tag: ios_17_0_arm64_iphonesimulator
             binary: rsnews
             target: aarch64-apple-ios-sim
             linker_env: ""
             linker_cmd: ""
             apt: ""
             ndk: false
+            zigbuild: false
+            universal: false
             sdk: iphonesimulator
-            clang_target: aarch64-apple-ios18.0-simulator
+            clang_target: aarch64-apple-ios17.0-simulator
+            deploy_target: ""
             smoke: false
           - os: macos-latest
-            plat_tag: ios_18_0_x86_64_simulator
+            plat_tag: ios_17_0_x86_64_iphonesimulator
             binary: rsnews
             target: x86_64-apple-ios
             linker_env: ""
             linker_cmd: ""
             apt: ""
             ndk: false
+            zigbuild: false
+            universal: false
             sdk: iphonesimulator
-            clang_target: x86_64-apple-ios18.0-simulator
+            clang_target: x86_64-apple-ios17.0-simulator
+            deploy_target: ""
             smoke: false
     steps:
       - uses: actions/checkout@v4
@@ -195,11 +369,15 @@ jobs:
         if: matrix.target != ''
         run: rustup target add ${{ matrix.target }}
 
-      - name: Install aarch64 cross linker
-        if: matrix.apt == 'aarch64'
+      - name: Add macOS targets (universal2)
+        if: matrix.universal
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Install cross gcc
+        if: matrix.apt != ''
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y gcc-aarch64-linux-gnu
+          sudo apt-get install -y ${{ matrix.apt }}
 
       - name: Install Android NDK
         if: matrix.ndk
@@ -208,6 +386,18 @@ jobs:
         with:
           ndk-version: r28c
           add-to-path: false
+
+      - name: Install zig (musl legs)
+        if: matrix.zigbuild
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+
+      - name: Install cargo-zigbuild
+        if: matrix.zigbuild
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
 
       - name: Build rsnews binary and wheel
         shell: bash
@@ -220,6 +410,9 @@ jobs:
           NDK_PATH: ${{ steps.ndk.outputs.ndk-path }}
           SDK_NAME: ${{ matrix.sdk }}
           CLANG_TARGET: ${{ matrix.clang_target }}
+          DEPLOY_TARGET: ${{ matrix.deploy_target }}
+          UNIVERSAL: ${{ matrix.universal }}
+          ZIGBUILD: ${{ matrix.zigbuild }}
         run: |
           if [ -n "$LINKER_ENV" ]; then
             if [ -n "$NDK_PATH" ]; then
@@ -250,7 +443,7 @@ jobs:
             AR_BIN="$(xcrun --sdk "$SDK_NAME" --find ar)"
             TARGET_US="$(echo "$TARGET" | tr '-' '_')"
             export SDKROOT
-            export IPHONEOS_DEPLOYMENT_TARGET=18.0
+            export IPHONEOS_DEPLOYMENT_TARGET=17.0
             export "CC_${TARGET_US}=$CLANG_BIN"
             export "CXX_${TARGET_US}=$CXX_BIN"
             export "AR_${TARGET_US}=$AR_BIN"
@@ -259,15 +452,31 @@ jobs:
             export "CARGO_TARGET_${TARGET_US^^}_LINKER=$CLANG_BIN"
             export "CARGO_TARGET_${TARGET_US^^}_AR=$AR_BIN"
           fi
-          CARGO_ARGS=(build --release --bin rsnews)
-          BIN_PATH="target/release/$BIN"
-          if [ -n "$TARGET" ]; then
-            CARGO_ARGS+=(--target "$TARGET")
-            BIN_PATH="target/$TARGET/release/$BIN"
+          if [ -n "$DEPLOY_TARGET" ]; then
+            export MACOSX_DEPLOYMENT_TARGET="$DEPLOY_TARGET"
           fi
-          cargo "${CARGO_ARGS[@]}"
-          mkdir -p python/rsnews/_bin
-          cp "$BIN_PATH" "python/rsnews/_bin/$BIN"
+          if [ "$UNIVERSAL" = "true" ]; then
+            cargo build --release --target aarch64-apple-darwin --bin rsnews
+            cargo build --release --target x86_64-apple-darwin --bin rsnews
+            mkdir -p python/rsnews/_bin target/universal/release
+            lipo -create \
+              target/aarch64-apple-darwin/release/$BIN \
+              target/x86_64-apple-darwin/release/$BIN \
+              -output target/universal/release/$BIN
+            cp "target/universal/release/$BIN" "python/rsnews/_bin/$BIN"
+          elif [ "$ZIGBUILD" = "true" ]; then
+            cargo zigbuild --release --target "$TARGET" --bin rsnews
+            mkdir -p python/rsnews/_bin
+            cp "target/$TARGET/release/$BIN" "python/rsnews/_bin/$BIN"
+          elif [ -n "$TARGET" ]; then
+            cargo build --release --target "$TARGET" --bin rsnews
+            mkdir -p python/rsnews/_bin
+            cp "target/$TARGET/release/$BIN" "python/rsnews/_bin/$BIN"
+          else
+            cargo build --release --bin rsnews
+            mkdir -p python/rsnews/_bin
+            cp "target/release/$BIN" "python/rsnews/_bin/$BIN"
+          fi
           uv build --wheel --out-dir dist
 
       - name: Smoke test wheel (native legs)
