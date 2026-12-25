@@ -433,7 +433,8 @@ jobs:
             export "RANLIB_${TARGET_US}=$NDK_BIN/llvm-ranlib"
             export "CFLAGS_${TARGET_US}=--target=${LINKER_CMD%-clang}"
             export "CXXFLAGS_${TARGET_US}=--target=${LINKER_CMD%-clang}"
-            export "CARGO_TARGET_${TARGET_US^^}_AR=$NDK_BIN/llvm-ar"
+            TARGET_UPPER="$(echo "$TARGET_US" | tr 'a-z' 'A-Z')"
+            export "CARGO_TARGET_${TARGET_UPPER}_AR=$NDK_BIN/llvm-ar"
           fi
           if [ -n "$SDK_NAME" ]; then
             # iOS: point cc-rs at the Xcode SDK clang for this target.
@@ -449,8 +450,9 @@ jobs:
             export "AR_${TARGET_US}=$AR_BIN"
             export "CFLAGS_${TARGET_US}=-isysroot $SDKROOT -target $CLANG_TARGET"
             export "CXXFLAGS_${TARGET_US}=-isysroot $SDKROOT -target $CLANG_TARGET"
-            export "CARGO_TARGET_${TARGET_US^^}_LINKER=$CLANG_BIN"
-            export "CARGO_TARGET_${TARGET_US^^}_AR=$AR_BIN"
+            TARGET_UPPER="$(echo "$TARGET_US" | tr 'a-z' 'A-Z')"
+            export "CARGO_TARGET_${TARGET_UPPER}_LINKER=$CLANG_BIN"
+            export "CARGO_TARGET_${TARGET_UPPER}_AR=$AR_BIN"
           fi
           if [ -n "$DEPLOY_TARGET" ]; then
             export MACOSX_DEPLOYMENT_TARGET="$DEPLOY_TARGET"
