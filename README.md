@@ -92,6 +92,7 @@ live fetch/search, Python scripts, CLI tours).
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — system design, layering,
   dependency survey (free-to-build vs paid-API), benchmarks, packaging
+- [docs/BUILDING.md](docs/BUILDING.md) — exact per-platform build recipes
 - [docs/API.md](docs/API.md) — Rust library, CLI, Python wrapper, and MCP
   tool reference
 - [CHANGELOG.md](CHANGELOG.md) — release history

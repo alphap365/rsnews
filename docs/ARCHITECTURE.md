@@ -103,6 +103,8 @@ pipeline stories. Undecodable links fall back to the raw URL.
   through the host app). Native legs smoke-test the wheel in CI;
   cross/mobile legs verify wheel contents only.
 
+Exact per-platform recipes: [BUILDING.md](BUILDING.md).
+
 Publishing (`publish.yml`, manual dispatch with tag + build run_id
 inputs; PyPI only — the first release goes straight to PyPI): validates
 tag == pyproject == Cargo.toml version (pre-releases rejected), then
