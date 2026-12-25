@@ -106,6 +106,28 @@ jobs:
             sdk: ""
             clang_target: ""
             smoke: false
+          - os: ubuntu-latest
+            plat_tag: android_35_armeabi_v7a
+            binary: rsnews
+            target: armv7-linux-androideabi
+            linker_env: CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER
+            linker_cmd: armv7a-linux-androideabi35-clang
+            apt: ""
+            ndk: true
+            sdk: ""
+            clang_target: ""
+            smoke: false
+          - os: ubuntu-latest
+            plat_tag: android_35_x86
+            binary: rsnews
+            target: i686-linux-android
+            linker_env: CARGO_TARGET_I686_LINUX_ANDROID_LINKER
+            linker_cmd: i686-linux-android35-clang
+            apt: ""
+            ndk: true
+            sdk: ""
+            clang_target: ""
+            smoke: false
           - os: macos-latest
             plat_tag: ios_18_0_arm64
             binary: rsnews

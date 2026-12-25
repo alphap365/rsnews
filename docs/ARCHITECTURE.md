@@ -93,7 +93,7 @@ pipeline stories. Undecodable links fall back to the raw URL.
   | Windows | x86_64 | `win_amd64` |
   | Linux | x86_64 / aarch64 | `manylinux_2_28_x86_64` / `_aarch64` |
   | macOS | arm64 / x86_64 | `macosx_11_0_arm64` / `_x86_64` |
-  | Android | arm64-v8a / x86_64 (API 35+) | `android_35_arm64_v8a` / `android_35_x86_64` |
+  | Android | arm64-v8a / armeabi-v7a / x86_64 / x86 (API 35+) | `android_35_arm64_v8a` / `android_35_armeabi_v7a` / `android_35_x86_64` / `android_35_x86` |
   | iOS | arm64 device / arm64+x86_64 simulator (18+) | `ios_18_0_arm64` / `ios_18_0_arm64_simulator` / `ios_18_0_x86_64_simulator` |
 
   Android/iOS legs are best-effort CI artifacts: mobile sandboxes may
