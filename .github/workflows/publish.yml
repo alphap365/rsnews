@@ -1,7 +1,6 @@
-# Manual publishing to PyPI, built from the tag inside this workflow
-# (via the reusable build workflow — never trusts pre-built assets).
-# First release goes straight to PyPI (no TestPyPI stage).
-#
+# Publish a completed Build run's artifacts to PyPI (no rebuild here).
+# Flow: tag vX.Y.Z -> Build workflow (all platform wheels + sdist) ->
+# dispatch this workflow with that run's id to upload its artifacts.
 # One-time setup (trusted publishing, no API tokens in CI):
 #   pypi.org: pending publisher — owner/repo of this repository,
 #     workflow `publish.yml`, environment `pypi`
@@ -11,7 +10,11 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Git tag to publish (e.g. v0.1.0)'
+        description: 'Git tag being published (e.g. v0.1.0) — validated against pyproject/Cargo versions'
+        required: true
+        type: string
+      run_id:
+        description: 'Build workflow run id whose artifacts to publish'
         required: true
         type: string
 
@@ -72,14 +75,9 @@ jobs:
           print(f"Will publish {v_py} to PyPI.")
           PY
 
-  build:
-    name: Build distributions from tag
-    needs: validate
-    uses: ./.github/workflows/build.yml
-
   publish-pypi:
     name: Publish to PyPI
-    needs: [validate, build]
+    needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Configure this environment in Settings → Environments with a
@@ -99,5 +97,11 @@ jobs:
           pattern: rsnews-*
           path: dist
           merge-multiple: true
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: List artifacts to publish
+        shell: bash
+        run: ls -la dist/
 
       - uses: pypa/gh-action-pypi-publish@release/v1

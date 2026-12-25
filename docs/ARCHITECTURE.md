@@ -93,8 +93,8 @@ pipeline stories. Undecodable links fall back to the raw URL.
   | Windows | x86_64 | `win_amd64` |
   | Linux | x86_64 / aarch64 | `manylinux_2_28_x86_64` / `_aarch64` |
   | macOS | arm64 / x86_64 | `macosx_11_0_arm64` / `_x86_64` |
-  | Android | arm64-v8a / x86_64 (API 30+) | `android_30_arm64_v8a` / `android_30_x86_64` |
-  | iOS | arm64 device / x86_64 simulator (18+) | `ios_18_0_arm64` / `ios_18_0_x86_64_simulator` |
+  | Android | arm64-v8a / x86_64 (API 35+) | `android_35_arm64_v8a` / `android_35_x86_64` |
+  | iOS | arm64 device / arm64+x86_64 simulator (18+) | `ios_18_0_arm64` / `ios_18_0_arm64_simulator` / `ios_18_0_x86_64_simulator` |
 
   Android/iOS legs are best-effort CI artifacts: mobile sandboxes may
   block executing a bundled binary from package data (Termux on Android
@@ -102,12 +102,12 @@ pipeline stories. Undecodable links fall back to the raw URL.
   through the host app). Native legs smoke-test the wheel in CI;
   cross/mobile legs verify wheel contents only.
 
-Publishing (`publish.yml`, manual dispatch with a tag input; PyPI
-only — the first release goes straight to PyPI): validates
-tag == pyproject == Cargo.toml version (pre-releases rejected), builds
-all platform wheels + sdist from the tag via the reusable `build.yml`,
-then publishes with PyPI trusted publishing (environment `pypi` gates
-the upload). The same tag/version check runs inside `build.yml` legs
+Publishing (`publish.yml`, manual dispatch with tag + build run_id
+inputs; PyPI only — the first release goes straight to PyPI): validates
+tag == pyproject == Cargo.toml version (pre-releases rejected), then
+uploads that Build run's already-built artifacts via PyPI trusted
+publishing (environment `pypi` gates the upload) — no rebuild at
+publish time. The same tag/version check runs inside `build.yml` legs
 on tag pushes, and CI checks pyproject/Cargo agreement on every
 push/PR.
 

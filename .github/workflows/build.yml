@@ -1,10 +1,10 @@
 # Platform wheel builds, triggered by version tags (v*) or manually.
-# uv-native: setup-uv provides uv + Python; wheels are built with
+# uv-native: setup-uv provides uv + Python; the wheel is built with
 # `uv build` (setuptools backend stamps the platform tag from
-# RSNEWS_PLATFORM_TAG) after cargo builds the binary for each target.
-# Native desktop legs smoke-test the wheel; Android/iOS and cross legs
-# verify wheel contents only (their binaries can't execute on the CI
-# host — see docs/ARCHITECTURE.md packaging notes).
+# RSNEWS_PLATFORM_TAG) after cargo builds the binary for that target.
+# Android legs cross-compile with NDK r28c clang wrappers (API 35);
+# iOS legs use the Xcode SDK via xcrun (deployment target 18.0).
+# Native legs smoke-test the wheel; cross/mobile legs verify contents.
 name: Build
 
 on:
@@ -37,6 +37,8 @@ jobs:
             linker_cmd: ""
             apt: ""
             ndk: false
+            sdk: ""
+            clang_target: ""
             smoke: true
           - os: ubuntu-latest
             plat_tag: manylinux_2_28_x86_64
@@ -46,6 +48,8 @@ jobs:
             linker_cmd: ""
             apt: ""
             ndk: false
+            sdk: ""
+            clang_target: ""
             smoke: true
           - os: ubuntu-latest
             plat_tag: manylinux_2_28_aarch64
@@ -55,6 +59,8 @@ jobs:
             linker_cmd: aarch64-linux-gnu-gcc
             apt: aarch64
             ndk: false
+            sdk: ""
+            clang_target: ""
             smoke: false
           - os: macos-latest
             plat_tag: macosx_11_0_arm64
@@ -64,6 +70,8 @@ jobs:
             linker_cmd: ""
             apt: ""
             ndk: false
+            sdk: ""
+            clang_target: ""
             smoke: true
           - os: macos-latest
             plat_tag: macosx_11_0_x86_64
@@ -73,24 +81,30 @@ jobs:
             linker_cmd: ""
             apt: ""
             ndk: false
+            sdk: ""
+            clang_target: ""
             smoke: false
           - os: ubuntu-latest
-            plat_tag: android_30_arm64_v8a
+            plat_tag: android_35_arm64_v8a
             binary: rsnews
             target: aarch64-linux-android
             linker_env: CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER
-            linker_cmd: aarch64-linux-android30-clang
+            linker_cmd: aarch64-linux-android35-clang
             apt: ""
             ndk: true
+            sdk: ""
+            clang_target: ""
             smoke: false
           - os: ubuntu-latest
-            plat_tag: android_30_x86_64
+            plat_tag: android_35_x86_64
             binary: rsnews
             target: x86_64-linux-android
             linker_env: CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER
-            linker_cmd: x86_64-linux-android30-clang
+            linker_cmd: x86_64-linux-android35-clang
             apt: ""
             ndk: true
+            sdk: ""
+            clang_target: ""
             smoke: false
           - os: macos-latest
             plat_tag: ios_18_0_arm64
@@ -100,6 +114,19 @@ jobs:
             linker_cmd: ""
             apt: ""
             ndk: false
+            sdk: iphoneos
+            clang_target: aarch64-apple-ios18.0
+            smoke: false
+          - os: macos-latest
+            plat_tag: ios_18_0_arm64_simulator
+            binary: rsnews
+            target: aarch64-apple-ios-sim
+            linker_env: ""
+            linker_cmd: ""
+            apt: ""
+            ndk: false
+            sdk: iphonesimulator
+            clang_target: aarch64-apple-ios18.0-simulator
             smoke: false
           - os: macos-latest
             plat_tag: ios_18_0_x86_64_simulator
@@ -109,6 +136,8 @@ jobs:
             linker_cmd: ""
             apt: ""
             ndk: false
+            sdk: iphonesimulator
+            clang_target: x86_64-apple-ios18.0-simulator
             smoke: false
     steps:
       - uses: actions/checkout@v4
@@ -155,7 +184,7 @@ jobs:
         id: ndk
         uses: nttld/setup-ndk@v1
         with:
-          ndk-version: r27c
+          ndk-version: r28c
           add-to-path: false
 
       - name: Build rsnews binary and wheel
@@ -166,7 +195,9 @@ jobs:
           TARGET: ${{ matrix.target }}
           LINKER_ENV: ${{ matrix.linker_env }}
           LINKER_CMD: ${{ matrix.linker_cmd }}
-          NDK_PATH: ${{ steps.ndk.outputs.android-ndk-path }}
+          NDK_PATH: ${{ steps.ndk.outputs.ndk-path }}
+          SDK_NAME: ${{ matrix.sdk }}
+          CLANG_TARGET: ${{ matrix.clang_target }}
         run: |
           if [ -n "$LINKER_ENV" ]; then
             if [ -n "$NDK_PATH" ]; then
@@ -177,14 +208,34 @@ jobs:
             export "$LINKER_ENV=$LINKER_FULL"
           fi
           if [ -n "$NDK_PATH" ] && [ -n "$TARGET" ]; then
-            # cc-rs (ring's C build) looks up <target>-clang by name, not
-            # the rustc linker env — point CC/CXX/AR at the NDK wrappers.
+            # cc-rs (ring's C build) looks up <target>-clang by name/env,
+            # not the rustc linker env: point CC/CXX/AR + CFLAGS at NDK.
             TARGET_US="$(echo "$TARGET" | tr '-' '_')"
             NDK_BIN="$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin"
             export "CC_${TARGET_US}=$NDK_BIN/$LINKER_CMD"
             export "CXX_${TARGET_US}=$NDK_BIN/${LINKER_CMD/clang/clang++}"
             export "AR_${TARGET_US}=$NDK_BIN/llvm-ar"
             export "RANLIB_${TARGET_US}=$NDK_BIN/llvm-ranlib"
+            export "CFLAGS_${TARGET_US}=--target=${LINKER_CMD%-clang}"
+            export "CXXFLAGS_${TARGET_US}=--target=${LINKER_CMD%-clang}"
+            export "CARGO_TARGET_${TARGET_US^^}_AR=$NDK_BIN/llvm-ar"
+          fi
+          if [ -n "$SDK_NAME" ]; then
+            # iOS: point cc-rs at the Xcode SDK clang for this target.
+            SDKROOT="$(xcrun --sdk "$SDK_NAME" --show-sdk-path)"
+            CLANG_BIN="$(xcrun --sdk "$SDK_NAME" --find clang)"
+            CXX_BIN="$(xcrun --sdk "$SDK_NAME" --find clang++)"
+            AR_BIN="$(xcrun --sdk "$SDK_NAME" --find ar)"
+            TARGET_US="$(echo "$TARGET" | tr '-' '_')"
+            export SDKROOT
+            export IPHONEOS_DEPLOYMENT_TARGET=18.0
+            export "CC_${TARGET_US}=$CLANG_BIN"
+            export "CXX_${TARGET_US}=$CXX_BIN"
+            export "AR_${TARGET_US}=$AR_BIN"
+            export "CFLAGS_${TARGET_US}=-isysroot $SDKROOT -target $CLANG_TARGET"
+            export "CXXFLAGS_${TARGET_US}=-isysroot $SDKROOT -target $CLANG_TARGET"
+            export "CARGO_TARGET_${TARGET_US^^}_LINKER=$CLANG_BIN"
+            export "CARGO_TARGET_${TARGET_US^^}_AR=$AR_BIN"
           fi
           CARGO_ARGS=(build --release --bin rsnews)
           BIN_PATH="target/release/$BIN"
@@ -235,6 +286,7 @@ jobs:
           enable-cache: true
       - name: Install Python
         run: uv python install 3.12
+
       - name: Enforce tag/version agreement
         if: github.ref_type == 'tag'
         shell: bash
