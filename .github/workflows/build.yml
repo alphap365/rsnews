@@ -176,6 +176,16 @@ jobs:
             fi
             export "$LINKER_ENV=$LINKER_FULL"
           fi
+          if [ -n "$NDK_PATH" ] && [ -n "$TARGET" ]; then
+            # cc-rs (ring's C build) looks up <target>-clang by name, not
+            # the rustc linker env — point CC/CXX/AR at the NDK wrappers.
+            TARGET_US="$(echo "$TARGET" | tr '-' '_')"
+            NDK_BIN="$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin"
+            export "CC_${TARGET_US}=$NDK_BIN/$LINKER_CMD"
+            export "CXX_${TARGET_US}=$NDK_BIN/${LINKER_CMD/clang/clang++}"
+            export "AR_${TARGET_US}=$NDK_BIN/llvm-ar"
+            export "RANLIB_${TARGET_US}=$NDK_BIN/llvm-ranlib"
+          fi
           CARGO_ARGS=(build --release --bin rsnews)
           BIN_PATH="target/release/$BIN"
           if [ -n "$TARGET" ]; then
