@@ -299,6 +299,7 @@ pub fn entries_to_articles(
             description = strip_tags(&description);
         }
         let description = take_chars(description.trim(), 500);
+        let (top_image, images) = entry.image_fields();
         let mut article = Article::new(
             if entry.title.is_empty() { "No title".to_string() } else { entry.title },
             real_url,
@@ -312,6 +313,8 @@ pub fn entries_to_articles(
         if !entry.author.is_empty() {
             article.authors = vec![entry.author];
         }
+        article.top_image = top_image;
+        article.images = images;
         articles.push(article);
     }
     articles
@@ -440,6 +443,8 @@ mod tests {
             published: "2026-08-01T10:00:00Z".into(),
             source: String::new(),
             author: String::new(),
+            top_image: Some("https://cdn.example.com/story.jpg".into()),
+            images: vec!["https://cdn.example.com/story.jpg".into()],
         };
         let mut resolve = |link: &str| link.replace("news.google.com/rss/articles/abc", "cnn.com/story");
         let out = entries_to_articles(vec![entry], 10, true, Some("google"), &mut resolve);
@@ -449,5 +454,7 @@ mod tests {
         assert_eq!(out[0].description.chars().count(), 500);
         assert!(!out[0].description.contains('<'));
         assert_eq!(out[0].tier, "google");
+        assert_eq!(out[0].top_image.as_deref(), Some("https://cdn.example.com/story.jpg"));
+        assert_eq!(out[0].images, vec!["https://cdn.example.com/story.jpg"]);
     }
 }

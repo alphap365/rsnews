@@ -11,6 +11,10 @@
 //! element, so `FeedEntry.source` is empty for RSS items (Atom `<source>`
 //! does map). Downstream fallbacks (feed title, title-suffix publisher)
 //! cover Google News items.
+//!
+//! Images are mapped from feed-rs media data (`media:content`, image
+//! enclosures, `media:thumbnail`, Atom enclosure links); when an item
+//! carries none of those, the first `<img>` in its summary/content is used.
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FeedEntry {
@@ -22,6 +26,28 @@ pub struct FeedEntry {
     pub published: String,
     pub source: String,
     pub author: String,
+    /// Best available image for the item: image `media:content`, image
+    /// enclosure, `media:thumbnail`, Atom enclosure link, or — when none of
+    /// those exist — the first `<img>` in the description/content.
+    pub top_image: Option<String>,
+    /// All images found for the item, in priority order (`top_image` first).
+    pub images: Vec<String>,
+}
+
+impl FeedEntry {
+    /// `(top_image, images)` for [`crate::rsnews::model::Article`], with
+    /// `top_image` guaranteed present as the first entry of `images`.
+    /// Tolerates manually-built entries that set only one of the two.
+    pub(crate) fn image_fields(&self) -> (Option<String>, Vec<String>) {
+        let mut images = self.images.clone();
+        if let Some(top) = &self.top_image {
+            if !images.iter().any(|image| image == top) {
+                images.insert(0, top.clone());
+            }
+        }
+        let top_image = self.top_image.clone().or_else(|| images.first().cloned());
+        (top_image, images)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -90,6 +116,126 @@ fn entry_link(entry: &feed_rs::model::Entry) -> Option<String> {
     None
 }
 
+const IMAGE_EXTENSIONS: &[&str] = &[
+    "jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "svg", "ico",
+];
+
+/// Whether the URL path (query/fragment stripped) ends in an image extension.
+fn is_image_url(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or("");
+    let last = path.rsplit('/').next().unwrap_or(path);
+    match last.rsplit_once('.') {
+        // Require a non-empty stem so a bare ".jpg" segment does not count.
+        Some((stem, ext)) => {
+            !stem.is_empty()
+                && IMAGE_EXTENSIONS
+                    .iter()
+                    .any(|known| ext.eq_ignore_ascii_case(known))
+        }
+        None => false,
+    }
+}
+
+/// Whether media with this MIME type (when known) and URL is an image.
+/// An explicit non-image type wins; a missing/generic type falls back to
+/// the URL extension (many feeds omit `type` on image enclosures).
+fn is_image_content(url: &str, media_type: Option<&str>) -> bool {
+    match media_type {
+        Some(mime) => {
+            let mime = mime
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if mime.starts_with("image/") {
+                true
+            } else if mime == "application/octet-stream" || mime == "binary/octet-stream" {
+                is_image_url(url)
+            } else {
+                false
+            }
+        }
+        None => is_image_url(url),
+    }
+}
+
+fn push_image(images: &mut Vec<String>, url: &str) {
+    let url = url.trim();
+    if !url.is_empty() && !images.iter().any(|existing| existing == url) {
+        images.push(url.to_string());
+    }
+}
+
+/// `<img src>` values in an HTML fragment, resolved against `base_link`.
+/// Tracking pixels (`width`/`height` both 1) and `data:` URIs are skipped.
+fn img_srcs(html: &str, base_link: &str, images: &mut Vec<String>) {
+    if !html.to_ascii_lowercase().contains("<img") {
+        return;
+    }
+    let doc = crate::rsnews::html::Document::parse_html(html);
+    let base = crate::rsnews::util::url::parse(base_link);
+    for node in doc.by_tag("img") {
+        if doc.attr(node, "width") == Some("1") && doc.attr(node, "height") == Some("1") {
+            continue;
+        }
+        let Some(src) = doc.attr(node, "src") else { continue };
+        let src = src.trim();
+        if src.is_empty() || src.to_ascii_lowercase().starts_with("data:") {
+            continue;
+        }
+        let resolved = match &base {
+            Some(base) if crate::rsnews::util::url::parse(src).is_none() => {
+                crate::rsnews::util::url::join(base, src)
+            }
+            _ => src.to_string(),
+        };
+        push_image(images, &resolved);
+    }
+}
+
+/// All images carried by a feed-rs entry, in priority order: image
+/// `media:content` / image enclosures (feed-rs wraps both into
+/// `entry.media`), then `media:thumbnail`s, then Atom enclosure links,
+/// then `<img>` tags in the summary/content as a last resort.
+fn entry_images(
+    entry: &feed_rs::model::Entry,
+    link: &str,
+    html_fallbacks: &[&str],
+) -> Vec<String> {
+    let mut images: Vec<String> = Vec::new();
+    for media in &entry.media {
+        for content in &media.content {
+            if let Some(url) = &content.url {
+                let mime = content.content_type.as_ref().map(|ct| ct.as_str());
+                if is_image_content(url.as_str(), mime) {
+                    push_image(&mut images, url.as_str());
+                }
+            }
+        }
+    }
+    for media in &entry.media {
+        for thumbnail in &media.thumbnails {
+            push_image(&mut images, &thumbnail.image.uri);
+        }
+    }
+    for link in &entry.links {
+        let is_enclosure = link
+            .rel
+            .as_deref()
+            .is_some_and(|rel| rel.eq_ignore_ascii_case("enclosure"));
+        if is_enclosure && is_image_content(&link.href, link.media_type.as_deref()) {
+            push_image(&mut images, &link.href);
+        }
+    }
+    if images.is_empty() {
+        for html in html_fallbacks {
+            img_srcs(html, link, &mut images);
+        }
+    }
+    images
+}
+
 fn convert_entry(entry: feed_rs::model::Entry) -> Option<FeedEntry> {
     let link = entry_link(&entry)?;
     let title = entry
@@ -115,6 +261,20 @@ fn convert_entry(entry: feed_rs::model::Entry) -> Option<FeedEntry> {
         .first()
         .and_then(|person| person.name.clone())
         .unwrap_or_default();
+    let html_fallbacks: Vec<&str> = entry
+        .summary
+        .as_ref()
+        .map(|text| text.content.as_str())
+        .into_iter()
+        .chain(
+            entry
+                .content
+                .as_ref()
+                .and_then(|content| content.body.as_deref()),
+        )
+        .collect();
+    let images = entry_images(&entry, &link, &html_fallbacks);
+    let top_image = images.first().cloned();
     Some(FeedEntry {
         title,
         link,
@@ -122,6 +282,8 @@ fn convert_entry(entry: feed_rs::model::Entry) -> Option<FeedEntry> {
         published,
         source: entry.source.clone().unwrap_or_default(),
         author,
+        top_image,
+        images,
     })
 }
 
@@ -180,6 +342,9 @@ mod tests {
         assert_eq!(feed.entries[0].published, "Wed, 02 Oct 2002 13:00:00 GMT");
         assert_eq!(feed.entries[0].source, ""); // <source> not exposed by feed-rs (see module docs)
         assert_eq!(feed.entries[1].title, "Second headline");
+        // No media/enclosure/<img> in this fixture: both image fields stay empty.
+        assert_eq!(feed.entries[0].top_image, None);
+        assert!(feed.entries[0].images.is_empty());
     }
 
     const ATOM: &str = r#"<?xml version="1.0" encoding="utf-8"?>
@@ -238,6 +403,178 @@ mod tests {
         assert!(parse_feed("<rss><channel><item>").entries.is_empty());
         assert!(parse_feed("not xml at all").entries.is_empty());
         assert!(parse_feed("{\"json\": true}").entries.is_empty());
+    }
+
+    #[test]
+    fn media_content_becomes_top_image_and_thumbnail_is_second() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+<channel><title>Example News</title><link>https://example.com/</link>
+<item><title>With media</title><link>https://example.com/a</link>
+<description>Body</description>
+<media:content url="https://cdn.example.com/a.jpg" type="image/jpeg" width="800" height="600"/>
+<media:thumbnail url="https://cdn.example.com/a-thumb.jpg"/>
+</item></channel></rss>"#;
+        let feed = parse_feed(xml);
+        assert_eq!(feed.entries.len(), 1);
+        assert_eq!(
+            feed.entries[0].top_image.as_deref(),
+            Some("https://cdn.example.com/a.jpg")
+        );
+        assert_eq!(
+            feed.entries[0].images,
+            vec![
+                "https://cdn.example.com/a.jpg",
+                "https://cdn.example.com/a-thumb.jpg"
+            ]
+        );
+    }
+
+    #[test]
+    fn image_enclosure_becomes_top_image() {
+        let xml = r#"<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Example News</title>
+<item><title>Typed enclosure</title><link>https://example.com/b</link>
+<enclosure url="https://cdn.example.com/b.jpg" type="image/jpeg" length="12345"/>
+</item>
+<item><title>Untyped png enclosure</title><link>https://example.com/c</link>
+<enclosure url="https://cdn.example.com/c.png" length="999"/>
+</item>
+<item><title>Audio enclosure</title><link>https://example.com/d</link>
+<enclosure url="https://cdn.example.com/d.mp3" type="audio/mpeg" length="999"/>
+</item>
+</channel></rss>"#;
+        let feed = parse_feed(xml);
+        assert_eq!(feed.entries.len(), 3);
+        assert_eq!(
+            feed.entries[0].top_image.as_deref(),
+            Some("https://cdn.example.com/b.jpg")
+        );
+        assert_eq!(feed.entries[0].images, vec!["https://cdn.example.com/b.jpg"]);
+        // No type attribute: the .png extension still identifies an image.
+        assert_eq!(
+            feed.entries[1].top_image.as_deref(),
+            Some("https://cdn.example.com/c.png")
+        );
+        // An audio enclosure is media, but not an image.
+        assert_eq!(feed.entries[2].top_image, None);
+        assert!(feed.entries[2].images.is_empty());
+    }
+
+    #[test]
+    fn video_media_uses_thumbnail_and_thumbnail_only_item() {
+        let xml = r#"<?xml version="1.0"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+<channel><title>Example News</title>
+<item><title>Video with thumb</title><link>https://example.com/v</link>
+<media:group>
+  <media:content url="https://cdn.example.com/v.mp4" type="video/mp4"/>
+  <media:thumbnail url="https://cdn.example.com/v-thumb.jpg"/>
+</media:group>
+</item>
+<item><title>Thumbnail only</title><link>https://example.com/t</link>
+<media:thumbnail url="https://cdn.example.com/t.jpg"/>
+</item>
+<item><title>Untyped webp media content</title><link>https://example.com/m</link>
+<media:content url="https://cdn.example.com/m.webp"/>
+</item>
+</channel></rss>"#;
+        let feed = parse_feed(xml);
+        assert_eq!(feed.entries.len(), 3);
+        // The video itself must not become the image; its thumbnail does.
+        assert_eq!(
+            feed.entries[0].top_image.as_deref(),
+            Some("https://cdn.example.com/v-thumb.jpg")
+        );
+        assert_eq!(feed.entries[0].images, vec!["https://cdn.example.com/v-thumb.jpg"]);
+        assert_eq!(
+            feed.entries[1].top_image.as_deref(),
+            Some("https://cdn.example.com/t.jpg")
+        );
+        assert_eq!(
+            feed.entries[2].top_image.as_deref(),
+            Some("https://cdn.example.com/m.webp")
+        );
+    }
+
+    #[test]
+    fn atom_enclosure_link_becomes_top_image() {
+        let feed = parse_feed(ATOM_WITH_ENCLOSURE);
+        assert_eq!(feed.entries.len(), 1);
+        assert_eq!(
+            feed.entries[0].top_image.as_deref(),
+            Some("https://cdn.example.com/atom.jpg")
+        );
+        assert_eq!(feed.entries[0].images, vec!["https://cdn.example.com/atom.jpg"]);
+        // The article link logic is unchanged by the enclosure link.
+        assert_eq!(feed.entries[0].link, "https://example.com/atom1");
+    }
+
+    const ATOM_WITH_ENCLOSURE: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Atom Example</title>
+  <entry>
+    <title>Atom headline</title>
+    <link rel="alternate" href="https://example.com/atom1"/>
+    <link rel="enclosure" href="https://cdn.example.com/atom.jpg" type="image/jpeg"/>
+    <published>2026-08-01T10:00:00Z</published>
+    <summary>Short summary</summary>
+  </entry>
+</feed>"#;
+
+    #[test]
+    fn img_in_description_is_fallback_only() {
+        let xml = r#"<?xml version="1.0"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"
+  xmlns:media="http://search.yahoo.com/mrss/">
+<channel><title>Example News</title>
+<item><title>Img in desc</title><link>https://example.com/news/story</link>
+<description><![CDATA[<p>Hi</p><img src="https://cdn.example.com/in-desc.jpg" alt="x"/><img src="/rel.jpg" width="1" height="1"/>]]></description>
+</item>
+<item><title>Relative img in content</title><link>https://example.com/news/story2</link>
+<content:encoded><![CDATA[<img src="pic.jpg"/>Body]]></content:encoded>
+</item>
+<item><title>Structured beats img</title><link>https://example.com/news/story3</link>
+<description><![CDATA[<img src="https://cdn.example.com/in-desc.jpg"/>]]></description>
+<media:content url="https://cdn.example.com/structured.jpg" type="image/jpeg"/>
+</item>
+</channel></rss>"#;
+        let feed = parse_feed(xml);
+        assert_eq!(feed.entries.len(), 3);
+        assert_eq!(
+            feed.entries[0].top_image.as_deref(),
+            Some("https://cdn.example.com/in-desc.jpg")
+        );
+        // The 1x1 tracking pixel is skipped, so no second image is collected.
+        assert_eq!(feed.entries[0].images.len(), 1);
+        // Relative src resolved against the article link.
+        assert_eq!(
+            feed.entries[1].top_image.as_deref(),
+            Some("https://example.com/news/pic.jpg")
+        );
+        // Structured media wins; the body <img> is not appended.
+        assert_eq!(
+            feed.entries[2].top_image.as_deref(),
+            Some("https://cdn.example.com/structured.jpg")
+        );
+        assert_eq!(feed.entries[2].images, vec!["https://cdn.example.com/structured.jpg"]);
+    }
+
+    #[test]
+    fn image_fields_normalize_manually_built_entries() {
+        let mut entry = FeedEntry {
+            top_image: Some("https://a.com/top.jpg".into()),
+            ..Default::default()
+        };
+        let (top, images) = entry.image_fields();
+        assert_eq!(top.as_deref(), Some("https://a.com/top.jpg"));
+        assert_eq!(images, vec!["https://a.com/top.jpg"]);
+
+        entry.top_image = None;
+        entry.images = vec!["https://a.com/only.jpg".into()];
+        let (top, images) = entry.image_fields();
+        assert_eq!(top.as_deref(), Some("https://a.com/only.jpg"));
+        assert_eq!(images, vec!["https://a.com/only.jpg"]);
     }
 
     #[test]

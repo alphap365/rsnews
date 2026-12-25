@@ -124,6 +124,9 @@ pub fn from_feed<T: Transport + Sync>(
         if !entry.author.is_empty() {
             article.authors = vec![entry.author.clone()];
         }
+        let (top_image, images) = entry.image_fields();
+        article.top_image = top_image;
+        article.images = images;
         articles.push(article);
     }
     articles
@@ -322,6 +325,53 @@ mod tests {
         // feed-rs does not expose RSS <source>; falls back to feed title.
         assert_eq!(articles[1].source, "Daily Example");
         assert_eq!(articles[1].description, "Second");
+    }
+
+    #[test]
+    fn from_rss_populates_article_images_from_media_and_enclosure() {
+        let feed = r#"<?xml version="1.0"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+<channel><title>Daily Example</title>
+<item><title>Media story</title><link>https://example.com/media</link>
+<pubDate>Wed, 02 Oct 2002 13:00:00 GMT</pubDate>
+<description>Media body</description>
+<media:content url="https://cdn.example.com/media.jpg" type="image/jpeg"/>
+<media:thumbnail url="https://cdn.example.com/media-thumb.jpg"/>
+</item>
+<item><title>Enclosure story</title><link>https://example.com/enclosure</link>
+<description>Enclosure body</description>
+<enclosure url="https://cdn.example.com/enclosure.jpg" type="image/jpeg" length="42"/>
+</item>
+</channel></rss>"#;
+        let mock = MockTransport::new();
+        mock.on_get("https://example.com/feed", 200, feed);
+        let client = mock_client(mock);
+        let articles = from_rss(&client, "https://example.com/feed", 10, true);
+        assert_eq!(articles.len(), 2);
+        assert_eq!(
+            articles[0].top_image.as_deref(),
+            Some("https://cdn.example.com/media.jpg")
+        );
+        assert_eq!(
+            articles[0].images,
+            vec![
+                "https://cdn.example.com/media.jpg",
+                "https://cdn.example.com/media-thumb.jpg"
+            ]
+        );
+        assert_eq!(
+            articles[0].to_json()["top_image"],
+            serde_json::json!("https://cdn.example.com/media.jpg")
+        );
+        assert_eq!(
+            articles[1].top_image.as_deref(),
+            Some("https://cdn.example.com/enclosure.jpg")
+        );
+        assert_eq!(articles[1].images, vec!["https://cdn.example.com/enclosure.jpg"]);
+        // Existing fallbacks are unchanged.
+        assert_eq!(articles[0].source, "Daily Example");
+        assert_eq!(articles[0].published, "Wed, 02 Oct 2002 13:00:00 GMT");
+        assert_eq!(articles[0].description, "Media body");
     }
 
     #[test]
