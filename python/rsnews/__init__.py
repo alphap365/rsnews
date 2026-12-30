@@ -14,10 +14,12 @@ from ._api import (
     extract,
     fetch,
     get_article,
+    mcp_binary_path,
     opml,
     search,
     search_and_summarize,
     search_site,
+    search_source,
     summarize,
 )
 
@@ -26,7 +28,7 @@ try:
 
     __version__ = _version("rsnews")
 except Exception:  # not installed (e.g. running from a source tree)
-    __version__ = "0.1.0"
+    __version__ = "0.2.0"
 
 __all__ = [
     "__version__",
@@ -39,9 +41,11 @@ __all__ = [
     "extract",
     "fetch",
     "get_article",
+    "mcp_binary_path",
     "opml",
     "search",
     "search_and_summarize",
     "search_site",
+    "search_source",
     "summarize",
 ]

@@ -18,8 +18,10 @@ from typing import Any, Optional, Sequence, Union
 __all__ = [
     "RsnewsError",
     "binary_path",
+    "mcp_binary_path",
     "fetch",
     "search",
+    "search_source",
     "get_article",
     "extract",
     "discover",
@@ -48,6 +50,18 @@ def binary_path() -> Path:
     raise RsnewsError(
         "rsnews binary not found (looked for %s). "
         "Install a wheel built for your platform or set RSNEWS_BINARY." % bundled
+    )
+
+
+def mcp_binary_path() -> Path:
+    """Path to the bundled `rsnews-mcp` server binary (sibling of `rsnews`)."""
+    name = "rsnews-mcp.exe" if sys.platform.startswith("win") else "rsnews-mcp"
+    bundled = binary_path().parent / name
+    if bundled.exists():
+        return bundled
+    raise RsnewsError(
+        "rsnews-mcp binary not found (looked for %s). "
+        "Desktop wheels bundle it; mobile wheels may not." % bundled
     )
 
 
@@ -345,6 +359,17 @@ def opml(
     return _run_json(args, timeout=timeout)
 
 
+def search_source(
+    source: str,
+    query: str,
+    limit: int = 10,
+    timeout: Optional[float] = None,
+) -> list[dict[str, Any]]:
+    """Search an extra keyless source: hackernews, bluesky, arxiv, or pubmed."""
+    args = ["source", source, query, "--limit", str(limit), "--format", "json"]
+    return _run_json(args, timeout=timeout)
+
+
 def export_file(
     input_path: Union[str, os.PathLike],
     md: Optional[Union[str, os.PathLike]] = None,
@@ -352,14 +377,33 @@ def export_file(
     jsonld: Optional[Union[str, os.PathLike]] = None,
     csv: Optional[Union[str, os.PathLike]] = None,
     text: Optional[Union[str, os.PathLike]] = None,
+    rss: Optional[Union[str, os.PathLike]] = None,
+    atom: Optional[Union[str, os.PathLike]] = None,
+    jsonfeed: Optional[Union[str, os.PathLike]] = None,
+    html: Optional[Union[str, os.PathLike]] = None,
+    ndjson: Optional[Union[str, os.PathLike]] = None,
     title: Optional[str] = None,
     all_members: bool = False,
     timeout: Optional[float] = None,
 ) -> dict[str, str]:
-    """Re-export a saved JSON file to Markdown/JSON/JSON-LD/CSV/text."""
-    requested = {"md": md, "json": json, "jsonld": jsonld, "csv": csv, "text": text}
+    """Re-export a saved JSON file to Markdown/JSON/JSON-LD/CSV/text/feeds/HTML/NDJSON."""
+    requested = {
+        "md": md,
+        "json": json,
+        "jsonld": jsonld,
+        "csv": csv,
+        "text": text,
+        "rss": rss,
+        "atom": atom,
+        "jsonfeed": jsonfeed,
+        "html": html,
+        "ndjson": ndjson,
+    }
     if not any(requested.values()):
-        raise ValueError("export_file: provide at least one of md/json/jsonld/csv/text")
+        raise ValueError(
+            "export_file: provide at least one of md/json/jsonld/csv/text/"
+            "rss/atom/jsonfeed/html/ndjson"
+        )
     args = ["export", str(input_path)]
     for fmt, path in requested.items():
         if path:
