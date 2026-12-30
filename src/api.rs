@@ -11,20 +11,20 @@
 
 use std::collections::HashSet;
 
-use crate::rsnews::config::{FetchConfig, SearchConfig};
-use crate::rsnews::error::Result;
-use crate::rsnews::feeds::{self, duckduckgo, SearchOptions};
-use crate::rsnews::http::{Client, Transport};
-use crate::rsnews::model::Article;
-use crate::rsnews::process::batch::{self, BatchOptions, BatchResult};
-use crate::rsnews::process::pipeline::{self, PipelineOptions};
-use crate::rsnews::util::text::normalize_title;
-use crate::rsnews::util::url::normalize as normalize_url;
+use crate::config::{FetchConfig, SearchConfig};
+use crate::error::Result;
+use crate::feeds::{self, duckduckgo, SearchOptions};
+use crate::http::{Client, Transport};
+use crate::model::Article;
+use crate::process::batch::{self, BatchOptions, BatchResult};
+use crate::process::pipeline::{self, PipelineOptions};
+use crate::util::text::normalize_title;
+use crate::util::url::normalize as normalize_url;
 
-pub use crate::rsnews::process::cluster::{cluster_articles, Cluster, ClusterOptions};
-pub use crate::rsnews::process::dedupe::dedupe_articles;
-pub use crate::rsnews::process::rank::rank_articles;
-pub use crate::rsnews::process::token_filter::filter_articles;
+pub use crate::process::cluster::{cluster_articles, Cluster, ClusterOptions};
+pub use crate::process::dedupe::dedupe_articles;
+pub use crate::process::rank::rank_articles;
+pub use crate::process::token_filter::filter_articles;
 
 fn fetch_pipeline_options(config: &FetchConfig) -> PipelineOptions {
     PipelineOptions {
@@ -82,21 +82,26 @@ fn decode_stories<T: Transport + Sync>(client: &Client<T>, stories: &mut [Articl
 }
 
 /// Live category/location news via the multi-tier fallback chain.
+#[tracing::instrument(skip(client, config), fields(category = %config.category))]
 pub fn fetch<T: Transport + Sync>(client: &Client<T>, config: &FetchConfig) -> Result<Vec<Article>> {
     let config = config.clone().validate()?;
     let raw = duckduckgo::fetch_raw(client, &config);
+    tracing::debug!(raw = raw.len(), "fetch raw stories");
     let mut stories = pipeline::run_pipeline(client, raw, &fetch_pipeline_options(&config));
     decode_stories(client, &mut stories);
+    tracing::debug!(results = stories.len(), "fetch pipeline complete");
     Ok(stories)
 }
 
 /// Keyword search via Google News RSS.
+#[tracing::instrument(skip(client, config), fields(query = %config.query, country = ?country))]
 pub fn search<T: Transport + Sync>(
     client: &Client<T>,
     config: &SearchConfig,
     country: Option<&str>,
 ) -> Result<Vec<Article>> {
     let config = config.clone().validate()?;
+    tracing::debug!(mode = %config.query_mode, limit = config.discovery.max_results, "search start");
     let exclude_refs: Vec<&str> = config
         .exclude_terms
         .as_deref()
@@ -116,15 +121,27 @@ pub fn search<T: Transport + Sync>(
         config.discovery.language.as_deref(),
         config.discovery.max_results,
     );
+    tracing::debug!(raw = raw.len(), "search raw stories");
     let mut stories = pipeline::run_pipeline(client, raw, &search_pipeline_options(&config));
     decode_stories(client, &mut stories);
+    tracing::debug!(results = stories.len(), "search pipeline complete");
     Ok(stories)
 }
 
 /// Fetch full article content, metadata, images, videos. Never errors:
 /// failures degrade to an empty article (see `fetch::article`).
 pub fn get_article<T: Transport>(client: &Client<T>, url: &str, timeout_secs: u64) -> Article {
-    crate::rsnews::fetch::article::get_article(client, url, timeout_secs)
+    crate::fetch::article::get_article(client, url, timeout_secs)
+}
+
+/// Fetch + extract an article with declarative site rules applied.
+pub fn get_article_with_rules<T: Transport>(
+    client: &Client<T>,
+    url: &str,
+    timeout_secs: u64,
+    rules: &crate::extract::SiteRules,
+) -> Article {
+    crate::fetch::article::get_article_with_rules(client, url, timeout_secs, rules)
 }
 
 /// Search a single news domain, scoped via Google News + `site:`.
@@ -152,6 +169,79 @@ pub fn search_site<T: Transport + Sync>(
     );
     decode_stories(client, &mut stories);
     stories
+}
+
+fn source_pipeline<T: Transport + Sync>(
+    client: &Client<T>,
+    raw: Vec<Article>,
+    limit: usize,
+    query: &str,
+) -> Vec<Article> {
+    pipeline::run_pipeline(
+        client,
+        raw,
+        &PipelineOptions {
+            max_results: limit,
+            query: Some(query.to_string()),
+            sort_by: "date".into(),
+            ..Default::default()
+        },
+    )
+}
+
+/// Search one of the additional keyless sources (`hackernews`, `bluesky`,
+/// `arxiv`, `pubmed`) and run the standard processing pipeline.
+#[tracing::instrument(skip(client), fields(source = %source, query = %query, limit))]
+pub fn search_source<T: Transport + Sync>(
+    client: &Client<T>,
+    source: &str,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<Article>> {
+    let raw = match source.to_ascii_lowercase().as_str() {
+        "hackernews" | "hn" => feeds::sources::search_hackernews(client, query, limit * 2),
+        "bluesky" => feeds::sources::search_bluesky(client, query, limit * 2),
+        "arxiv" => feeds::sources::search_arxiv(client, query, limit * 2),
+        "pubmed" => feeds::sources::search_pubmed(client, query, limit * 2),
+        other => {
+            return Err(crate::error::Error::config(format!(
+                "source={other:?} is unsupported; use hackernews, bluesky, arxiv, or pubmed"
+            )));
+        }
+    };
+    Ok(source_pipeline(client, raw, limit, query))
+}
+
+pub fn search_hackernews<T: Transport + Sync>(
+    client: &Client<T>,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<Article>> {
+    search_source(client, "hackernews", query, limit)
+}
+
+pub fn search_bluesky<T: Transport + Sync>(
+    client: &Client<T>,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<Article>> {
+    search_source(client, "bluesky", query, limit)
+}
+
+pub fn search_arxiv<T: Transport + Sync>(
+    client: &Client<T>,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<Article>> {
+    search_source(client, "arxiv", query, limit)
+}
+
+pub fn search_pubmed<T: Transport + Sync>(
+    client: &Client<T>,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<Article>> {
+    search_source(client, "pubmed", query, limit)
 }
 
 #[derive(Clone, Debug)]
@@ -194,21 +284,21 @@ pub fn discover_and_get<T: Transport + Sync>(
             }
         }
     }
-    let crawl_options = crate::rsnews::fetch::CrawlOptions {
+    let crawl_options = crate::fetch::CrawlOptions {
         max_pages: options.max_pages,
         max_depth: options.max_depth,
         ..Default::default()
     };
     // Sitemap seeds (newest first) when available; else crawl the start URL.
     let budget = options.max_pages.unwrap_or(40);
-    let seeds: Vec<String> = crate::rsnews::fetch::crawler::discover_sitemap_entries(client, website_url, budget)
+    let seeds: Vec<String> = crate::fetch::crawler::discover_sitemap_entries(client, website_url, budget)
         .into_iter()
         .map(|entry| entry.url)
         .collect();
     let articles = if seeds.is_empty() {
-        crate::rsnews::fetch::crawl_site(client, website_url, &crawl_options)
+        crate::fetch::crawl_site(client, website_url, &crawl_options)
     } else {
-        crate::rsnews::fetch::crawler::crawl_many_with_stats(client, &seeds, &crawl_options).0
+        crate::fetch::crawler::crawl_many_with_stats(client, &seeds, &crawl_options).0
     };
     let mut stories = pipeline::run_pipeline(
         client,
@@ -373,8 +463,8 @@ pub fn stream_search<'a, T: Transport + Sync>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rsnews::http::mock::MockTransport;
-    use crate::rsnews::http::RetryPolicy;
+    use crate::http::mock::MockTransport;
+    use crate::http::RetryPolicy;
 
     fn client(mock: MockTransport) -> Client<MockTransport> {
         Client::new(mock).with_retry(RetryPolicy { max_attempts: 1, base_delay_ms: 0, max_delay_ms: 0 })
@@ -383,7 +473,7 @@ mod tests {
     #[test]
     fn fetch_via_google_tier_end_to_end() {
         // Google News category feed through the full pipeline.
-        let feed_url = crate::rsnews::feeds::fetch_feed_url("tech", None);
+        let feed_url = crate::feeds::fetch_feed_url("tech", None);
         let mock = MockTransport::new();
         mock.on_get(
             &feed_url,
@@ -402,7 +492,7 @@ mod tests {
     #[test]
     fn search_end_to_end() {
         let opts = SearchOptions::new("climate talks");
-        let feed_url = crate::rsnews::feeds::search_feed_url(&opts, None, None);
+        let feed_url = crate::feeds::search_feed_url(&opts, None, None);
         let mock = MockTransport::new();
         mock.on_get(
             &feed_url,

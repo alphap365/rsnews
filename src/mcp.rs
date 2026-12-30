@@ -1,6 +1,6 @@
 //! MCP server (`rsnews-mcp` binary, feature `mcp`) — mirrors `mcp.py`.
 //!
-//! The implementation lives in `src/bin/rsnews_mcp.rs`: a manual
+//! The implementation lives in `src/bin/rsnews-mcp.rs`: a manual
 //! `rmcp::ServerHandler` over stdio exposing the same 13 tools
 //! (`search_news`, `fetch_news`, `get_article`, `search_site_news`,
 //! `discover_site_news`, `summarize_articles`,

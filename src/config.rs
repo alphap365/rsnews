@@ -5,7 +5,7 @@
 //! `max_results < 1`, unsupported `search_in` fields, empty search queries,
 //! inverted date ranges and `refresh_interval < 5` are `Error::Config`.
 
-use crate::rsnews::error::{Error, Result};
+use crate::error::{Error, Result};
 
 pub const VALID_TIME_LIMITS: &[&str] = &["d", "w", "m"];
 pub const VALID_SORT_FETCH: &[&str] = &["date", "relevance", "popularity"];
@@ -40,7 +40,7 @@ pub fn normalize_date(value: Option<&str>, field: &str) -> Result<Option<String>
         return Ok(None);
     }
     let v = v.strip_suffix(['Z', 'z']).unwrap_or(v);
-    match crate::rsnews::util::dates::parse_iso(v) {
+    match crate::util::dates::parse_iso(v) {
         // Local date as written (offset preserved by parse_iso).
         Some(dt) => Ok(Some(dt.to_iso_offset()[..10].to_string())),
         None => Err(Error::config(format!(
