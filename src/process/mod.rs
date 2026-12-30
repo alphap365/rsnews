@@ -23,12 +23,18 @@ pub mod token_filter;
 
 pub use batch::{batch_summarize, BatchOptions, BatchResult};
 pub use cluster::{cluster_articles, Cluster, ClusterOptions};
-pub use dedupe::{dedupe_articles, normalize_url};
+pub use dedupe::{
+    dedupe_articles, dedupe_articles_near, hamming_distance, normalize_url, simhash64,
+    NearDedupeOptions,
+};
 pub use domain_filter::filter_by_domain;
 pub use feed_engine::{FeedConfig, FeedEngine};
 pub use language_guard::filter_by_language;
 pub use pipeline::{run_pipeline, PipelineOptions};
 pub use rank::rank_articles;
 pub use ranker::sort_articles;
-pub use summarizer::{summarize_text, summarize_with_keywords, SummaryWithKeywords};
+pub use summarizer::{
+    summarize_articles, summarize_text, summarize_with_keywords, ClusterSummary,
+    SummaryWithKeywords,
+};
 pub use token_filter::{filter_articles, FilterOptions};

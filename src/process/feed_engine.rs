@@ -6,9 +6,9 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use crate::rsnews::error::{Error, Result};
-use crate::rsnews::model::Article;
-use crate::rsnews::util::dates;
+use crate::error::{Error, Result};
+use crate::model::Article;
+use crate::util::dates;
 
 use super::cluster::{self, ClusterOptions};
 

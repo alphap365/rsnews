@@ -3,8 +3,8 @@
 
 use std::collections::HashSet;
 
-use crate::rsnews::model::Article;
-use crate::rsnews::util::url::{self, UrlExt as _};
+use crate::model::Article;
+use crate::util::url::{self, UrlExt as _};
 
 fn normalize_domain(domain: &str) -> String {
     let domain = domain.trim().to_ascii_lowercase();

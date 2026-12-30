@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 
-use crate::rsnews::model::Article;
+use crate::model::Article;
 
 /// Codes the detector can emit for our supported set (see lang_code).
 const SUPPORTED: &[&str] = &[

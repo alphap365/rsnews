@@ -8,8 +8,8 @@
 
 use serde_json::Value;
 
-use crate::rsnews::http::{Client, Transport};
-use crate::rsnews::model::Article;
+use crate::http::{Client, Transport};
+use crate::model::Article;
 
 use super::dedupe;
 use super::summarizer;
@@ -95,7 +95,7 @@ fn process_one<T: Transport>(
     url: &str,
     options: &BatchOptions,
 ) -> BatchResult {
-    let article = crate::rsnews::fetch::article::get_article(client, url, options.timeout_per_article);
+    let article = crate::fetch::article::get_article(client, url, options.timeout_per_article);
     if article.text.is_empty() {
         return BatchResult::failed(url, "Could not extract article content", "Empty text");
     }
@@ -151,8 +151,8 @@ pub fn batch_summarize<T: Transport + Sync>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rsnews::http::mock::MockTransport;
-    use crate::rsnews::http::RetryPolicy;
+    use crate::http::mock::MockTransport;
+    use crate::http::RetryPolicy;
 
     fn client(mock: MockTransport) -> Client<MockTransport> {
         Client::new(mock).with_retry(RetryPolicy { max_attempts: 1, base_delay_ms: 0, max_delay_ms: 0 })

@@ -6,8 +6,8 @@
 
 use serde_json::Value;
 
-use crate::rsnews::model::Article;
-use crate::rsnews::util::url;
+use crate::model::Article;
+use crate::util::url;
 
 fn is_aggregator(article: &Article) -> bool {
     article.aggregator
@@ -96,6 +96,118 @@ pub fn normalize_url(url: &str) -> String {
     url::normalize(url)
 }
 
+/// Options for near-duplicate merging using 64-bit SimHash over shingles.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NearDedupeOptions {
+    /// Maximum SimHash Hamming distance to treat two records as duplicates.
+    pub max_hamming: u32,
+    /// Include article body text in the fingerprint (title is always used).
+    pub use_body: bool,
+}
+
+impl Default for NearDedupeOptions {
+    fn default() -> Self {
+        NearDedupeOptions { max_hamming: 6, use_body: true }
+    }
+}
+
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &byte in bytes {
+        hash ^= byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+/// 64-bit SimHash over lowercased token unigrams and bigrams.
+pub fn simhash64(text: &str) -> u64 {
+    let tokens = crate::util::text::tokenize(text);
+    if tokens.is_empty() {
+        return 0;
+    }
+    let mut weights = [0i32; 64];
+    let mut feed = |feature: &str| {
+        let hash = fnv1a64(feature.as_bytes());
+        for (bit, weight) in weights.iter_mut().enumerate() {
+            if (hash >> bit) & 1 == 1 {
+                *weight += 1;
+            } else {
+                *weight -= 1;
+            }
+        }
+    };
+    for token in &tokens {
+        feed(token);
+    }
+    for pair in tokens.windows(2) {
+        feed(&format!("{} {}", pair[0], pair[1]));
+    }
+    let mut out = 0u64;
+    for (bit, weight) in weights.iter().enumerate() {
+        if *weight > 0 {
+            out |= 1u64 << bit;
+        }
+    }
+    out
+}
+
+/// Hamming distance between two SimHash fingerprints.
+pub fn hamming_distance(a: u64, b: u64) -> u32 {
+    (a ^ b).count_ones()
+}
+
+fn near_fingerprint(article: &Article, use_body: bool) -> u64 {
+    let mut text = article.title.clone();
+    if use_body {
+        text.push(' ');
+        text.push_str(article.body());
+    }
+    simhash64(&text)
+}
+
+/// Exact-URL dedupe followed by near-duplicate merging: records whose title
+/// + body SimHash falls within `options.max_hamming` are merged (sources
+/// unioned, richer record wins field-wise). Candidate pairs are found via
+/// 4-band LSH buckets (16 bits per band) rather than comparing every pair.
+pub fn dedupe_articles_near(
+    articles: Vec<Article>,
+    options: &NearDedupeOptions,
+) -> Vec<Article> {
+    let deduped = dedupe_articles(articles);
+    let mut merged: Vec<Article> = Vec::new();
+    let mut fingerprints: Vec<u64> = Vec::new();
+    let mut buckets: std::collections::HashMap<u32, Vec<usize>> =
+        std::collections::HashMap::new();
+    for article in deduped {
+        let fingerprint = near_fingerprint(&article, options.use_body);
+        let mut candidates = std::collections::HashSet::new();
+        for band in 0..4u32 {
+            let value = ((fingerprint >> (band * 16)) & 0xffff) as u32;
+            let key = (band << 16) | value;
+            if let Some(indices) = buckets.get(&key) {
+                candidates.extend(indices.iter().copied());
+            }
+        }
+        let duplicate = candidates.into_iter().find(|&index| {
+            hamming_distance(fingerprints[index], fingerprint) <= options.max_hamming
+        });
+        if let Some(index) = duplicate {
+            merged[index] = merge_same_url(&merged[index].clone(), &article);
+            continue;
+        }
+        let index = merged.len();
+        for band in 0..4u32 {
+            let value = ((fingerprint >> (band * 16)) & 0xffff) as u32;
+            let key = (band << 16) | value;
+            buckets.entry(key).or_default().push(index);
+        }
+        fingerprints.push(fingerprint);
+        merged.push(article);
+    }
+    merged
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,5 +247,35 @@ mod tests {
             normalize_url("https://www.Example.com:443/Story/?utm_source=x&b=2&a=1#top"),
             "example.com/Story?a=1&b=2"
         );
+    }
+
+    #[test]
+    fn near_dedupe_merges_syndicated_copy_and_keeps_distinct() {
+        let body = "The city council approved the annual budget on Tuesday after a long debate. \
+            Officials said the budget will fund schools, roads, and hospitals across the district. \
+            The mayor praised the budget as a milestone for residents everywhere.";
+        let mut a = art("Council approves annual budget", "https://a.com/1", "A News");
+        a.description = body.into();
+        a.text = body.into();
+        let mut b = art("Council approves annual budget today", "https://b.com/2", "B Wire");
+        b.description = body.into();
+        b.text = format!("{body} Residents welcomed the announcement.");
+        let mut c = art("Monsoon arrives early over Kerala", "https://c.com/3", "Weather");
+        c.description = "The southwest monsoon reached the Kerala coast a week early.".into();
+        c.text = c.description.clone();
+        let out = dedupe_articles_near(vec![a, b, c], &NearDedupeOptions::default());
+        assert_eq!(out.len(), 2);
+        assert!(out[0].sources.contains(&"A News".to_string()));
+        assert!(out[0].sources.contains(&"B Wire".to_string()));
+    }
+
+    #[test]
+    fn simhash_hamming_distance_bounds() {
+        let a = simhash64("climate policy summit emissions targets");
+        let b = simhash64("climate policy summit emissions targets");
+        assert_eq!(hamming_distance(a, b), 0);
+        let c = simhash64("local sports team wins championship final");
+        assert!(hamming_distance(a, c) > 0);
+        assert!(hamming_distance(a, c) <= 64);
     }
 }

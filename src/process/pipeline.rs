@@ -9,9 +9,9 @@
 
 use serde_json::Value;
 
-use crate::rsnews::http::{Client, Transport};
-use crate::rsnews::model::Article;
-use crate::rsnews::util::url;
+use crate::http::{Client, Transport};
+use crate::model::Article;
+use crate::util::url;
 
 use super::cluster::{self, ClusterOptions};
 use super::dedupe;
@@ -90,7 +90,7 @@ fn enrich_one<T: Transport + Sync>(client: &Client<T>, article: &Article) -> Art
         skipped.full_content_reason = Some("hub_or_listing_page".into());
         return skipped;
     }
-    let fetched = crate::rsnews::fetch::article::get_article(client, &article.url, 15);
+    let fetched = crate::fetch::article::get_article(client, &article.url, 15);
     if !fetched.text.is_empty() {
         let mut merged = merge_enriched(article, &fetched);
         merged.full_content = Some(true);
@@ -175,6 +175,17 @@ pub fn run_pipeline<T: Transport + Sync>(
     articles: Vec<Article>,
     options: &PipelineOptions,
 ) -> Vec<Article> {
+    // Stamp parsed publish timestamps once (feedparser's
+    // published_parsed equivalent) so date sorting shares one parsed
+    // value instead of re-parsing strings downstream.
+    let mut articles = articles;
+    for article in &mut articles {
+        if article.published_ts.is_none() && !article.published.is_empty() {
+            article.published_ts =
+                crate::util::dates::parse_datetime(&article.published).map(|dt| dt.unix());
+        }
+    }
+
     let needs_body = options.search_in.as_ref().is_some_and(|fields| fields.iter().any(|f| f == "body"))
         && (options.query.is_some() || options.exclude_terms.is_some());
 
@@ -234,8 +245,8 @@ pub fn run_pipeline<T: Transport + Sync>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rsnews::http::mock::MockTransport;
-    use crate::rsnews::http::RetryPolicy;
+    use crate::http::mock::MockTransport;
+    use crate::http::RetryPolicy;
 
     fn client(mock: MockTransport) -> Client<MockTransport> {
         Client::new(mock).with_retry(RetryPolicy { max_attempts: 1, base_delay_ms: 0, max_delay_ms: 0 })

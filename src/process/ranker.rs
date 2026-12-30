@@ -1,7 +1,7 @@
 //! Date parsing + ordering helpers — mirrors `processing/ranker.py`.
 
-use crate::rsnews::model::Article;
-use crate::rsnews::util::dates;
+use crate::model::Article;
+use crate::util::dates;
 
 /// Published unix seconds for an article, if any of its date fields parse.
 pub fn article_unix(article: &Article) -> Option<i64> {

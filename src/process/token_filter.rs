@@ -6,8 +6,8 @@
 //! their spaced variant ("covid-19" ~ "covid 19"); CJK edges skip the
 //! boundary check on that side. Missing fields never penalize an article.
 
-use crate::rsnews::model::Article;
-use crate::rsnews::util::text::{is_word_char, nfc};
+use crate::model::Article;
+use crate::util::text::{is_word_char, nfc};
 
 const HYPHENS: &[char] = &['-', '\u{2010}', '\u{2011}', '\u{2012}', '\u{2013}', '\u{2014}', '\u{2015}'];
 const EDGE_PUNCT: &[char] = &[',', '.', ';', ':', '!', '?', '(', ')', '[', ']', '{', '}', '"', '\''];

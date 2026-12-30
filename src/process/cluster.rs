@@ -10,10 +10,10 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::rsnews::model::Article;
-use crate::rsnews::util::dates;
-use crate::rsnews::util::text;
-use crate::rsnews::util::dates::DateTime;
+use crate::model::Article;
+use crate::util::dates;
+use crate::util::text;
+use crate::util::dates::DateTime;
 
 use super::dedupe;
 use super::rank;

@@ -4,8 +4,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::rsnews::model::Article;
-use crate::rsnews::util::text::{self, nfc};
+use crate::model::Article;
+use crate::util::text::{self, nfc};
 
 const DEFAULT_SEARCH_IN: &[&str] = &["title", "description", "text"];
 
