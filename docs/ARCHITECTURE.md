@@ -1,145 +1,174 @@
-# rsnews architecture
+# Architecture
 
-rsnews is a standalone, pure-Rust news toolkit: **discovery → fetching →
-article extraction → processing → export**, exposed as a Rust library,
-a CLI (`rsnews`), a Python wrapper package (same name, binary bundled
-per platform wheel), and an MCP server (`rsnews-mcp`, feature `mcp`).
-Rule: pure-Rust crates only — rustls TLS, no OpenSSL/libxml FFI.
+rsnews is a Rust library with three front ends: the `rsnews` CLI, the
+Python package (a thin subprocess wrapper around the same binary, one
+wheel per platform), and the `rsnews-mcp` MCP server. The work is
+always the same shape:
 
-## Project structure
-
-```
-src/rsnews/     Library modules (layered, below)
-src/lib.rs      Thin crate root re-exporting the module surface
-src/main.rs     CLI binary (`rsnews`)
-src/bin/        MCP server binary (`rsnews-mcp`, feature `mcp`)
-python/rsnews/  Python wrapper package (stdlib-only; bundles the binary)
-examples/       Runnable demos (Rust cargo examples, Python, CLI tours)
-scripts/        Wheel build helper
-docs/           This file
-.github/        CI tests + platform wheel builds
+```text
+find articles -> fetch pages -> extract text -> process -> export
 ```
 
-## Layering
+Everything is synchronous. Network-bound stages (Google URL decoding,
+full-content enrichment, cluster similarity, batch summaries) fan out
+on scoped threads and keep their input order. Tokio appears only in
+the MCP binary; the HTTP service uses blocking threads.
 
-A layer may only use layers above it:
+One hard rule: pure-Rust dependencies only. TLS is rustls via ureq.
+No OpenSSL, libxml, SQLite, or other C/C++ libraries. When a crate
+offers an optional C-backed feature we turn it off — for example,
+Tantivy is built without its `zstd-sys` compression.
 
-```
-util        URL (url crate), text (unicode crates), dates (jiff), user agents
-model       Article record + JSON shape
-config      FetchConfig / SearchConfig validation
-error       single Error type
-http        Transport trait (blocking ureq/rustls, gzip, redirects, retries)
-html        html5ever DOM flattened into an arena facade (scraper)
-feeds       Google News, Bing, Yahoo, DuckDuckGo, GDELT, RSS/OPML -> Article
-extract     JSON-LD, OpenGraph, DOM-heuristic strategies
-fetch       get_article, same-domain crawler, Google URL resolver
-process     filters, dedupe, cluster, rank, summarize, pipeline, feed engine
-export      JSON, JSON-LD, CSV, Markdown, plain text
-cache       plain redb cache (JSON + TTL) and user profiles — no encryption
-api         orchestration: fetch / search / stream_search / discover
-front-ends  CLI (src/main.rs), MCP (src/bin), Python wrapper (subprocess+JSON)
-```
+## Layout
 
-`process` is pure logic over `Article` (offline-testable) except
-`pipeline` enrichment via `fetch::article`. The core is synchronous;
-network stages parallelize with scoped threads (Google decode,
-enrichment, cluster similarity, batch summarize) — order-preserving,
-no tokio outside the MCP binary.
-
-## Data flow
-
-```
-fetch/search ──► raw Articles (tiered fallback chain, env-skippable)
-discover ──────► RSS discovery → sitemap seeds → BFS crawl (robots.txt)
-extract ───────► ExtractedArticle → Article (get_article)
-process ───────► language/domain/token filters → dedupe → cluster stories
-                 → representative + similar_articles + cluster fields
-export ────────► serialized string (+ optional file write)
+```text
+src/lib.rs        crate root and re-exports
+src/main.rs       the rsnews CLI
+src/bin/          rsnews-mcp.rs (MCP server, feature "mcp")
+src/<module>.rs   library modules, layered as below
+tests/            integration tests (public API only)
+benches/          feed / extract / pipeline benchmarks (plain mains)
+examples/         small runnable demos
+python/rsnews/    stdlib-only wrapper; the binary sits in _bin/
+scripts/          build_wheel.py (local wheel build)
+.github/          CI: tests, wheel builds, publish
 ```
 
-Google News URLs decode in two phases: embedded-token decode is free at
-the raw stage; online batchexecute decode (direct final-page URL,
-byte-scan parameter extraction) runs in parallel only for final
-pipeline stories. Undecodable links fall back to the raw URL.
+Unit tests live next to the code they test. `tests/` only uses the
+public API.
 
-## Key decisions
+## Layers
 
-- **Sync core + scoped threads** over async: simpler API, ureq blocking
-  client pools connections across threads; tokio only in `rsnews-mcp`.
-- **Hand-rolled only where it differentiates**: extraction heuristics,
-  clustering (difflib-ratio port with exact quick-ratio prefilters),
-  rank/filters/summarizer, crawler. Everything else is a maintained
-  pure-Rust crate (serde_json, url, jiff, scraper, feed-rs, lingua→
-  whatlang for size, redb, rmcp).
-- **No encryption by decision**: cache values are plain JSON in redb.
-- **No paid APIs**: NewsAPI/Newscatcher/EventRegistry/MediaCloud/
-  SearchApi are deliberately not client-ed — data access there is the
-  paid part. Keyless sources only (Google/Bing/Yahoo/DDG/GDELT).
-- **Deferred**: TUI (stub), JS rendering (removed — no pure-Rust
-  Playwright equivalent), personalized feeds, `stream_fetch`.
+A module may only use modules above it:
 
-## Packaging & distribution
+```text
+util      URLs, text normalization, dates, user agents
+model     the Article record and its JSON shape
+config    FetchConfig / SearchConfig, validation
+error     one Error type for the whole crate
+http      Transport trait; ureq backend (rustls, gzip, redirects,
+          retries) and a conditional-GET cache on top of cache::FeedCache
+html      a small DOM facade over html5ever/scraper
+feeds     Google News, Bing, Yahoo, DuckDuckGo, GDELT, RSS/OPML,
+          Hacker News, Bluesky, arXiv, PubMed -> Vec<Article>
+extract   JSON-LD, OpenGraph, heuristics, CSS site rules, PDF text
+fetch     get_article, a robots-aware same-domain crawler, and
+          Google News redirect decoding
+process   filters, dedupe (exact and SimHash near-duplicate),
+          clustering, ranking, summarizing, the pipeline
+export    JSON, JSON-LD, CSV, Markdown, text, RSS, Atom, JSON Feed,
+          HTML digest, NDJSON
+cache     redb storage (plain JSON + TTL), user profiles, watchlists
+api       fetch / search / stream / discover / source orchestration
+```
 
-- Rust: `cargo build --release` (+ `--features mcp` for the server).
-- Python: platform wheels (`py3-none-<plat>`, Python ≥3.11) bundle the
-  matching `rsnews` binary under `rsnews/_bin/`; the wrapper is
-  stdlib-only subprocess+JSON. Built by `scripts/build_wheel.py`
-  locally and by `.github/workflows/build.yml` in CI on
-  `v*` tags / manual dispatch:
+On top of `api` sit the CLI, the MCP server, the TUI (`ui`, ratatui),
+and the HTTP service (`serve`, tiny_http + Server-Sent Events). The
+Tantivy index (`index`) is standalone: it reads `Article` records and
+writes nothing else.
 
-  | Platform | Arch | Wheel tag |
-  |---|---|---|
-  | Windows | x86_64 / ARM64 / x86 | `win_amd64` / `win_arm64` / `win32` |
-  | macOS | universal2 (x86_64 + arm64, min 11.0) | `macosx_11_0_universal2` |
-  | Linux glibc | x86_64, aarch64, armv7l, i686, ppc64le, s390x | `manylinux2014_*` |
-  | Linux musl | x86_64, aarch64, armv7l, i686 | `musllinux_1_2_*` |
-  | Android | arm64-v8a, armeabi-v7a, x86_64, x86 (API 24+) | `android_24_*` |
-  | iOS | arm64 device, arm64+x86_64 simulator (17.0+) | `ios_17_0_arm64_iphoneos`, `ios_17_0_*_iphonesimulator` |
+`process` is pure logic over `Article` and is tested offline; only
+pipeline enrichment touches the network, through `fetch`.
 
-  Android/iOS legs are best-effort CI artifacts: mobile sandboxes may
-  block executing a bundled binary from package data (Termux on Android
-  works via `RSNEWS_BINARY`; iOS apps would need the binary embedded
-  through the host app). Native legs smoke-test the wheel in CI;
-  cross/mobile legs verify wheel contents only.
+## Decisions worth knowing
 
-Exact per-platform recipes: [BUILDING.md](BUILDING.md).
+- **Synchronous core.** A blocking client with a small thread pool
+  covers every workload we have, and the public API stays simple.
+  Async runtimes live only at the edges (MCP).
+- **Hand-rolled where it matters.** Extraction heuristics and the
+  site-rule selector engine, clustering (a difflib-ratio port with
+  cheap prefilters), SimHash near-duplicate detection, ranking,
+  summarizing, the crawler, and the feed/digest serializers are ours.
+  Parsing, TLS, dates, storage, search, and PDF come from maintained
+  pure-Rust crates.
+- **No paid APIs.** NewsAPI, Newscatcher, EventRegistry, MediaCloud
+  and similar services charge for the data itself, so we don't client
+  them. Keyless sources only.
+- **Plain cache.** redb holds plain JSON values with TTLs, including
+  HTTP validators and watchlist definitions. No encryption, by
+  decision.
+- **Stable shapes.** `Article::to_json()` output and the `Error`
+  enum are public surface; changes there would break the Python
+  wrapper and saved exports, so we add rather than rename.
 
-Publishing (`publish.yml`, manual dispatch with tag + build run_id
-inputs; PyPI only — the first release goes straight to PyPI): validates
-tag == pyproject == Cargo.toml version (pre-releases rejected), then
-uploads that Build run's already-built artifacts via PyPI trusted
-publishing (environment `pypi` gates the upload) — no rebuild at
-publish time. The same tag/version check runs inside `build.yml` legs
-on tag pushes, and CI checks pyproject/Cargo agreement on every
-push/PR.
+Deliberately out of scope for now: JavaScript rendering (there is no
+pure-Rust Playwright equivalent), MCP over HTTP/SSE (stdio only),
+WASM/mobile/PyO3 bindings, and neural embeddings. The 0.2.0 changelog
+lists what shipped instead.
 
-## Benchmarks (summary)
+## Packaging
 
-Same-corpus measurements vs Python counterparts/free libraries
-(details and methodology in git history of this file's predecessor;
-rerun via `examples/bench_*.rs`):
+Rust: `cargo build --release` for the CLI and library,
+`--features mcp` adds the server, `--features full` adds everything.
 
-- Feed parsing (300 items): rsnews 3.8ms vs feedparser 75ms
-- Extraction (CIO article): rsnews 8.5ms vs trafilatura 43ms,
-  goose3 138ms, newspaper4k 418ms (full text + metadata)
-- Offline pipeline (300 articles): rsnews 164ms/iter vs Python 2,495ms
-- Live Google search (5): rsnews ~3.3s decoded vs gnews 5.8s raw,
-  pygooglenews 2.0s raw (no decode)
+Python wheels bundle both binaries (`rsnews`, `rsnews-mcp`) under
+`rsnews/_bin/`. Desktop wheels (Windows, macOS universal2, Linux
+glibc/musl) are built `--features full`; Android and iOS wheels use
+`--features mcp` only and are best-effort — mobile sandboxes may
+refuse to execute a bundled binary, in which case `RSNEWS_BINARY`
+can point at one you built yourself.
 
-## Development
+`[project.scripts]` in `pyproject.toml` creates `rsnews` and
+`rsnews-mcp` commands in the venv when the package is installed with
+pip or uv. The Python shims forward arguments to the bundled binaries
+and inherit the terminal, so `rsnews tui` works from a venv install.
+
+Wheel tags: `win_amd64`, `win_arm64`, `win32`,
+`macosx_11_0_universal2`, `manylinux2014_*`, `musllinux_1_2_*`,
+`android_24_*`, `ios_17_0_*`. Building wheels locally is
+`scripts/build_wheel.py`; the full per-platform matrix is
+`.github/workflows/build.yml`, which also stamps the platform tag.
+The same workflow builds the macOS universal binary with `lipo`, the
+musl binaries with cargo-zigbuild, and the mobile binaries with the
+NDK/Xcode clang wrappers (ring's C build needs `CC_<target>` set, not
+just the rustc linker).
+
+Publishing is manual: bump `Cargo.toml` and `pyproject.toml` to the
+same version, tag `vX.Y.Z` (pre-releases are rejected), then run the
+Publish workflow. It verifies tag == both versions and uploads the
+already-built artifacts to PyPI via trusted publishing. Wheels are
+always built from the source tree, never from the sdist — the sdist
+excludes `_bin/`. The same dispatch also publishes
+the crate to crates.io (first publish needs a classic crates.io
+token to claim the name, after which it can switch to GitHub OIDC
+trusted publishing).
+
+## Benchmarks
+
+`cargo bench` at the repo root runs all three benches with generated
+sample data (a 300-item feed, a sample article page, 300 synthetic
+articles). Pass a file to use your own:
 
 ```bash
-cargo test                                        # Rust unit tests (offline)
-uv sync                                           # dev tools: ruff, ty, build
-uv run ruff check python scripts setup.py examples/python
-uv run ty check
-uv run python scripts/build_wheel.py --sdist      # platform wheel + sdist
-cargo test live_get -- --ignored                  # live HTTPS smoke test
+cargo bench --bench feed -- myfeed.xml 50
+cargo bench --bench extract -- page.html https://example.com/a 50
+cargo bench --bench pipeline -- articles.json 10
 ```
 
-Unified local caches under `.cache/` (`UV_CACHE_DIR=.cache/uv`,
-`TY_CACHE_DIR=.cache/ty`, `PYTHONPYCACHEPREFIX=.cache/pycache`, ruff
-`cache-dir=.cache/ruff`). On this Windows machine cargo needs the GNU
-toolchain + MinGW env (see `README.md` development notes in git
-history / CI for the portable form: plain `cargo test` elsewhere).
+Older comparisons, measured in December 2026 on one Windows machine
+against the Python libraries we replaced (same corpus; treat as
+orientation, not gospel):
+
+| Workload | rsnews | Comparison |
+|---|---|---|
+| Parse 300-item RSS feed | 3.8 ms | feedparser 75 ms |
+| Extract one article | 8.5 ms | trafilatura 43 ms, goose3 138 ms |
+| Offline pipeline, 300 articles | 164 ms/iter | previous Python code 2,495 ms |
+| Live Google search, 5 results | ~3.3 s, URLs decoded | gnews 5.8 s (no decode) |
+
+## Development notes
+
+```bash
+cargo test                               # offline
+cargo test --features full
+cargo check --features full --all-targets
+uv sync                                  # dev tools: ruff, ty, build
+uv run ruff check python scripts
+uv run ty check
+cargo test live_get -- --ignored         # one live HTTPS smoke test
+```
+
+Dev caches are unified under `.cache/` (`UV_CACHE_DIR=.cache/uv`,
+`TY_CACHE_DIR=.cache/ty`, ruff's `cache-dir=.cache/ruff`). On Windows
+the GNU toolchain + MinGW setup used locally is described in git
+history; elsewhere plain `cargo` works.

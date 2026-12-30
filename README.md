@@ -1,72 +1,68 @@
 # rsnews
 
-**A pure-Rust news toolkit — discovery → extraction → processing → export —
-with a CLI, a Python wrapper, and an MCP server. No API keys for the core
-paths, and faster than the Python libraries it was benchmarked against.**
+rsnews searches news sources, downloads articles, extracts their text,
+groups related stories together, and exports the result as JSON,
+Markdown, feeds, or plain text. It runs as a Rust library, a CLI, a
+Python package (which shells out to the same binary), and an MCP
+server for agent/IDE clients.
 
-```
-discover ─► fetch ─► extract ─► process ─► export
- (Google/    (RSS,     (JSON-LD/  (filter,    (JSON/JSON-LD,
-  Bing/Yahoo/ feeds,    OG/meta/   dedupe,     CSV/Markdown/
-  DDG/GDELT,  crawl,    heuristic) cluster,   text)
-  OPML,       sitemap)             rank,
-  sitemaps)                        summarize)
-```
-
-## Benchmarks
-
-Measured on the same machine/corpus (methodology in
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#benchmarks-free-libraries-only-2026-12-25-this-machine)):
-
-| Workload | rsnews | Comparison |
-|---|---|---|
-| Parse 300-item RSS | **3.8 ms** | feedparser 75 ms (~20×) |
-| Extract a news article | **8.5 ms** | trafilatura 43 ms · goose3 138 ms · newspaper4k 418 ms |
-| Offline pipeline (dedupe→rank→cluster) | **164 ms/iter** | Python implementation 2,495 ms (~15×) |
-| Live Google search (5 results) | **~3.3 s, publisher URLs decoded** | gnews 5.8 s raw · pygooglenews 2.0 s raw (no decode) |
-
-## Features
-
-- **Discovery**: Google News (topics/locale/search operators), Bing
-  (HTML+RSS), Yahoo, DuckDuckGo HTML fallback chain; GDELT Doc API;
-  RSS/Atom/RDF/JSON feeds, RSS auto-discovery, OPML import/export,
-  sitemap seeding; Google redirect decoding (embedded + online tiers)
-- **Extraction**: JSON-LD → OpenGraph → DOM heuristics over html5ever;
-  charset-aware HTTP (ureq + rustls, gzip, retries); robots-aware
-  same-domain crawler
-- **Processing**: language guard, domain/token/topic filters, exact-URL
-  dedupe, story clustering, BM25/TF-IDF ranking, extractive summaries,
-  parallel full-content enrichment, streaming search
-- **Interfaces**: Rust library, CLI (`fetch search extract discover
-  search-site cluster summarize export opml`), Python package, MCP
-  server (`rsnews-mcp`, 13 tools)
-- **Cache**: plain persistent redb cache (JSON + TTL) behind a trait,
-  plus in-memory backend; user profiles
-
-Everything runs on pure-Rust crates (rustls TLS, no FFI). Paid-API
-clients (NewsAPI, Newscatcher, EventRegistry, MediaCloud) are
-deliberately out of scope — see the free-vs-paid survey in
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+The sources it uses need no API keys: Google News, Bing, Yahoo,
+DuckDuckGo, GDELT, direct RSS/Atom feeds, plus Hacker News, Bluesky,
+arXiv, and PubMed. All dependencies are pure-Rust crates; TLS uses
+rustls.
 
 ## Install
 
+With Python (a wheel contains the compiled binary for your platform):
+
 ```bash
-pip install rsnews                 # Python wrapper (per-platform wheel, binary bundled)
-uvx rsnews --version               # or one-off via uvx
-cargo build --release              # Rust CLI + library
-cargo build --release --features mcp   # + rsnews-mcp server
+pip install rsnews    # or: uv pip install rsnews
+uvx rsnews --version  # one-off, no install
 ```
 
-Python ≥ 3.11. Windows/macOS/Linux wheels (arm64 + x86_64); Android/iOS
-wheels are CI-built best-effort (see architecture doc for sandbox notes).
+Installing the package also creates `rsnews` and `rsnews-mcp`
+commands in your venv's scripts folder. Desktop wheels include every
+feature (TUI, HTTP server, full-text index, PDF, MCP server); mobile
+wheels (Android/iOS) include only the MCP server and are best-effort —
+mobile sandboxes may not let you run a bundled binary at all.
 
-## Quickstart
+From source:
+
+```bash
+cargo build --release                       # CLI + library
+cargo build --release --features full       # everything: mcp, tui, serve, index, pdf
+cargo build --release --features tui        # just one optional piece
+```
+
+## Use
 
 ```bash
 rsnews fetch --category tech --limit 5
 rsnews search "artificial intelligence" --limit 10 --format json
+rsnews source hackernews rust
 rsnews extract https://example.com/story
+rsnews tui                                  # interactive reader (tui feature)
+rsnews serve --port 8787                    # HTTP/JSON + SSE API (serve feature)
+rsnews search climate --export-rss feed.xml --export-html digest.html
 ```
+
+Watchlists remember which articles a query has already returned, so
+re-running one shows only what's new:
+
+```bash
+rsnews watchlist add ai "artificial intelligence"
+rsnews watchlist run ai
+```
+
+Saved articles can go into a local full-text index (Tantivy) for
+offline search:
+
+```bash
+rsnews index saved.json
+rsnews query "climate policy" --from 2026-01-01
+```
+
+In Rust:
 
 ```rust
 use rsnews::config::SearchConfig;
@@ -77,41 +73,73 @@ let config = SearchConfig::new("climate policy");
 let stories = rsnews::search(&client, &config, Some("IN"))?;
 ```
 
+In Python:
+
 ```python
 import rsnews
 
 stories = rsnews.search("climate policy", country="IN", limit=5)
 article = rsnews.get_article("https://example.com/story")
-clusters = rsnews.cluster(query="budget", threshold=0.75)
 ```
 
-Runnable demos live in [examples/](examples/README.md) (offline pipeline,
-live fetch/search, Python scripts, CLI tours).
+The Python functions return plain dicts parsed from the binary's JSON
+output. Interactive commands (`tui`, `serve`) are not wrapped — run
+the `rsnews` command from your venv instead.
 
-## Documentation
+## What it does
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — system design, layering,
-  dependency survey (free-to-build vs paid-API), benchmarks, packaging
-- [docs/BUILDING.md](docs/BUILDING.md) — exact per-platform build recipes
-- [docs/API.md](docs/API.md) — Rust library, CLI, Python wrapper, and MCP
-  tool reference
-- [CHANGELOG.md](CHANGELOG.md) — release history
+- Discovery falls back through Google News, Bing, Yahoo, and
+  DuckDuckGo, and can also read a feed URL, an OPML file, or crawl a
+  site within robots.txt rules.
+- Extraction tries JSON-LD, then OpenGraph, then page heuristics. A
+  JSON rules file (CSS selectors per domain) can override fields for
+  stubborn sites: `rsnews extract URL --rules rules.json`.
+- Processing filters by language, domain, and topic; merges duplicate
+  and near-duplicate articles; groups what's left into story clusters;
+  ranks by BM25/TF-IDF; and summarizes.
+- Responses are cached in a local redb database (including HTTP
+  `ETag`/`Last-Modified` validators), so repeated runs are cheaper.
+  Set `RSNEWS_NO_CACHE=1` to turn that off.
+- Exports: JSON, JSON-LD, CSV, Markdown, text, RSS, Atom, JSON Feed,
+  HTML digest, NDJSON.
+
+Optional pieces are Cargo features so the default build stays small:
+`mcp` (stdio MCP server, 13 tools), `tui` (terminal reader), `serve`
+(local HTTP API with an SSE stream), `index` (Tantivy search), `pdf`
+(text extraction from PDF URLs), and `full` (all of them). Without
+the feature, the matching subcommand exits with a "rebuild with
+--features" error.
+
+Not included, by design: JavaScript rendering, paid news APIs, an
+encrypted cache, and anything needing a C/C++ library.
+
+## Docs
+
+- [docs/API.md](docs/API.md) — library functions, CLI flags, Python
+  and MCP surfaces.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — how the code is put
+  together, packaging, and benchmark notes.
+- [CHANGELOG.md](CHANGELOG.md) — what changed in each release.
 
 ## Development
 
 ```bash
-cargo test                                        # Rust unit tests (offline)
-uv sync                                           # dev tools: ruff, ty, build
-uv run ruff check python scripts setup.py examples/python
-uv run ty check
-uv run python scripts/build_wheel.py --sdist      # platform wheel + sdist
+cargo test                          # offline unit + integration tests
+cargo test --features full          # also the feature-gated modules
+cargo bench                         # feed / extract / pipeline (no input files needed)
+RUST_LOG=debug rsnews fetch -l 3    # tracing goes to stderr
+uv sync                             # Python dev tools (ruff, ty, build)
+uv run ruff check python scripts
+uv run python scripts/build_wheel.py --sdist
 ```
 
-Releases: bump versions in `pyproject.toml` + `Cargo.toml`, tag `vX.Y.Z`,
-then run the **Publish** workflow (validates tag↔versions, builds all
-platform wheels from the tag, uploads to PyPI via trusted publishing).
+Releases: set the same version in `Cargo.toml` and `pyproject.toml`,
+tag `vX.Y.Z`, and run the Publish workflow. It checks the versions
+match and uploads the wheels built by the tag's Build run to PyPI.
+
+Runnable examples are in [examples/](examples/README.md).
 
 ## License
 
-Dual-licensed under MIT ([LICENSE-MIT](LICENSE-MIT)) or Apache-2.0
-([LICENSE-APACHE](LICENSE-APACHE)), at your option.
+MIT or Apache-2.0, at your option. See [LICENSE-MIT](LICENSE-MIT) and
+[LICENSE-APACHE](LICENSE-APACHE).
