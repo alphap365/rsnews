@@ -311,34 +311,6 @@ jobs:
             clang_target: aarch64-apple-ios17.0
             deploy_target: ""
             smoke: false
-          - os: macos-latest
-            plat_tag: ios_17_0_arm64_iphonesimulator
-            binary: rsnews
-            target: aarch64-apple-ios-sim
-            linker_env: ""
-            linker_cmd: ""
-            apt: ""
-            ndk: false
-            zigbuild: false
-            universal: false
-            sdk: iphonesimulator
-            clang_target: aarch64-apple-ios17.0-simulator
-            deploy_target: ""
-            smoke: false
-          - os: macos-latest
-            plat_tag: ios_17_0_x86_64_iphonesimulator
-            binary: rsnews
-            target: x86_64-apple-ios
-            linker_env: ""
-            linker_cmd: ""
-            apt: ""
-            ndk: false
-            zigbuild: false
-            universal: false
-            sdk: iphonesimulator
-            clang_target: x86_64-apple-ios17.0-simulator
-            deploy_target: ""
-            smoke: false
     steps:
       - uses: actions/checkout@v6
 
@@ -463,16 +435,20 @@ jobs:
           fi
           # Feature policy: desktop wheels bundle the full-featured
           # binaries (tui/serve/index/pdf/mcp) plus rsnews-mcp, so every
-          # subcommand works from a pip/uv install; mobile wheels (NDK or
-          # Xcode SDK legs) keep the lean mcp-only feature set to avoid
-          # Tantivy/ratatui cross-compile risk.
+          # subcommand works from a pip/uv install; mobile wheels keep
+          # the lean mcp-only feature set to avoid Tantivy/ratatui
+          # cross-compile risk. s390x drops `index`: its dependency
+          # datasketches refuses big-endian targets (compile_error).
           MCP_BIN="${BIN%.exe}-mcp"
           case "$BIN" in *.exe) MCP_BIN="${MCP_BIN}.exe" ;; esac
-          if [ -n "$NDK_PATH" ] || [ -n "$SDK_NAME" ]; then
-            FEATURES="mcp"
-          else
-            FEATURES="full"
-          fi
+          case "$TARGET" in
+            s390x-*)
+              FEATURES="mcp,tui,serve,pdf" ;;
+            *-linux-android*|*-apple-ios*|*-apple-ios-sim*)
+              FEATURES="mcp" ;;
+            *)
+              FEATURES="full" ;;
+          esac
           if [ "$UNIVERSAL" = "true" ]; then
             cargo build --release --target aarch64-apple-darwin --features "$FEATURES" --bin rsnews --bin rsnews-mcp
             cargo build --release --target x86_64-apple-darwin --features "$FEATURES" --bin rsnews --bin rsnews-mcp

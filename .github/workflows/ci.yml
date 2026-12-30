@@ -43,13 +43,15 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         shell: bash
         run: |
-          sys="$(cargo tree --features full -e normal --prefix none | grep -E '^[a-z0-9_-]+-sys ' | grep -v '^windows-sys ' || true)"
+          # windows-sys/linux-raw-sys are pure-Rust generated bindings
+          # (no C build); anything else *-sys is a policy violation.
+          sys="$(cargo tree --features full -e normal --prefix none | grep -E '^[a-z0-9_-]+-sys ' | grep -v -E '^(windows-sys|linux-raw-sys) ' || true)"
           if [ -n "$sys" ]; then
             echo "C-backed crates found:"
             echo "$sys"
             exit 1
           fi
-          echo "no *-sys crates besides windows-sys"
+          echo "no *-sys crates besides windows-sys/linux-raw-sys (pure-Rust bindings)"
 
   msrv:
     name: MSRV (1.89, from Cargo.toml rust-version)
