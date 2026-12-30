@@ -1,20 +1,25 @@
-//! Article extraction: JSON-LD, OpenGraph, and DOM heuristics behind one
-//! coordinator, plus aggregator-aware source resolution.
+//! Article extraction: JSON-LD, microdata, OpenGraph, and DOM
+//! heuristics behind one coordinator, plus aggregator-aware source
+//! resolution.
 //!
 //! Mirrors `core/extractor.py` and `core/strategies.py`: strategies run in
-//! order (`json_ld` → `open_graph` → `heuristic`), each filling only the
-//! fields still missing, and `heuristic` is the only source of `text`.
+//! order (`json_ld` → `microdata` → `open_graph` → `heuristic`), each
+//! filling only the fields still missing. Extracted text gets a final
+//! trafilatura-style duplicate-paragraph cleanup.
 
 mod common;
 mod heuristic;
 mod jsonld;
+mod microdata;
 mod og;
+pub mod rules;
 pub mod source;
 
-use crate::rsnews::html::Document;
+use crate::html::Document;
 use serde_json::Value;
-use crate::rsnews::util::dates::{self, DateTime};
+use crate::util::dates::{self, DateTime};
 
+pub use rules::{extract_with_rules, extract_with_rules_file, SiteRule, SiteRules};
 pub use source::{domain, is_aggregator_domain, resolve_source, SourceInfo};
 
 /// Fully extracted article, matching the dict returned by
@@ -148,13 +153,19 @@ impl ArticleExtractor {
         let partial = jsonld::extract(&doc, &json_ld, url, &needed, now_unix);
         collected.merge(partial, &mut needed, &mut sources, "json_ld");
 
-        // 2. OpenGraph / Twitter / meta tags
+        // 2. Schema.org microdata (CMS templates without JSON-LD)
+        if !needed.is_empty() {
+            let partial = microdata::extract(&doc, url, &needed, now_unix);
+            collected.merge(partial, &mut needed, &mut sources, "microdata");
+        }
+
+        // 3. OpenGraph / Twitter / meta tags
         if !needed.is_empty() {
             let partial = og::extract(&doc, url, &needed, now_unix);
             collected.merge(partial, &mut needed, &mut sources, "open_graph");
         }
 
-        // 3. DOM heuristic
+        // 4. DOM heuristic
         if !needed.is_empty() {
             let partial = heuristic::extract(&doc, url, &needed, now_unix);
             collected.merge(partial, &mut needed, &mut sources, "heuristic");
@@ -172,13 +183,14 @@ impl ArticleExtractor {
         };
 
         let description = collected.description.unwrap_or_default();
+        let text = common::dedupe_paragraphs(&collected.text.unwrap_or_default());
 
         ExtractedArticle {
             title: collected.title.unwrap_or_default(),
             authors: collected.authors.unwrap_or_default(),
             publish_date: collected.publish_date,
             category: collected.category.unwrap_or_default(),
-            text: collected.text.unwrap_or_default(),
+            text,
             top_image: collected.top_image,
             images: collected.images.unwrap_or_default(),
             videos: collected.videos.unwrap_or_default(),
@@ -400,5 +412,56 @@ mod tests {
         assert_eq!(v.get("category").unwrap().as_str(), Some(""));
         let parsed: Value = serde_json::from_str(&v.to_string()).unwrap();
         assert_eq!(parsed.get("title").unwrap().as_str(), Some("One"));
+    }
+
+    #[test]
+    fn microdata_fills_fields_json_ld_misses() {
+        let html = format!(
+            r#"<html><head><title>Ignored Title Tag</title></head><body>
+            <article itemscope itemtype="https://schema.org/NewsArticle">
+              <h1 itemprop="headline">Microdata Headline</h1>
+              <span itemprop="author" itemscope itemtype="https://schema.org/Person">
+                <span itemprop="name">By Jane Doe</span>
+              </span>
+              <time itemprop="datePublished" datetime="2026-06-01T10:00:00Z">June 1</time>
+              <img itemprop="image" src="/img/hero.jpg">
+              <p itemprop="description">A microdata description.</p>
+              <p>{}</p>
+            </article>
+            </body></html>"#,
+            long_body()
+        );
+        let out = extract_article_at(&html, Some(URL), NOW);
+        assert_eq!(out.title, "Microdata Headline");
+        assert_eq!(out.authors, vec!["Jane Doe"]);
+        assert_eq!(out.publish_date_iso().unwrap(), "2026-06-01T10:00:00+00:00");
+        assert_eq!(out.description, "A microdata description.");
+        assert_eq!(
+            out.top_image.as_deref(),
+            Some("https://www.example.com/img/hero.jpg")
+        );
+        assert!(out.field_sources.contains(&("title".into(), "microdata".into())));
+        assert!(out.field_sources.contains(&("authors".into(), "microdata".into())));
+        assert!(out.field_sources.contains(&("text".into(), "heuristic".into())));
+    }
+
+    #[test]
+    fn duplicate_paragraphs_removed_from_text() {
+        let unique = "Markets rallied on Tuesday as investors welcomed the central bank decision \
+            to hold interest rates steady for a third straight quarter amid cooling inflation data."
+            .to_string();
+        let html = format!(
+            r#"<html><head><title>Dedupe Test</title></head><body>
+            <article><h1>Dedupe Test</h1>
+            <p>{0}</p>
+            <p>{0}</p>
+            <p>{1}</p>
+            </article></body></html>"#,
+            long_body(),
+            unique
+        );
+        let out = extract_article_at(&html, Some(URL), NOW);
+        assert_eq!(out.text.matches("city council approved").count(), 1);
+        assert!(out.text.contains("Markets rallied"));
     }
 }

@@ -8,14 +8,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::rsnews::extract::ArticleExtractor;
-use crate::rsnews::fetch::article::article_from_extracted;
-use crate::rsnews::html::Document;
-use crate::rsnews::http::{Client, Request, Transport};
-use crate::rsnews::model::Article;
-use crate::rsnews::process::dedupe::normalize_url;
-use crate::rsnews::util::url;
-use crate::rsnews::util::url::UrlExt as _;
+use crate::extract::ArticleExtractor;
+use crate::fetch::article::article_from_extracted;
+use crate::html::Document;
+use crate::http::{Client, Request, Transport};
+use crate::model::Article;
+use crate::process::dedupe::normalize_url;
+use crate::util::url;
+use crate::util::url::UrlExt as _;
 
 #[derive(Clone, Debug, Default)]
 pub struct CrawlStats {
@@ -355,7 +355,7 @@ pub fn discover_sitemap_entries<T: Transport>(
     });
     entries.sort_by_key(|e| {
         std::cmp::Reverse(
-            crate::rsnews::util::dates::parse_datetime(&e.lastmod)
+            crate::util::dates::parse_datetime(&e.lastmod)
                 .map(|dt| dt.unix())
                 .unwrap_or(i64::MIN),
         )
@@ -400,7 +400,7 @@ pub fn crawl_many_with_stats<T: Transport>(
         .unwrap_or_default();
     let mut robots_cache = RobotsCache::<T> {
         parsers: HashMap::new(),
-        user_agent: crate::rsnews::util::user_agents::DEFAULT_USER_AGENT.to_string(),
+        user_agent: crate::util::user_agents::DEFAULT_USER_AGENT.to_string(),
         _marker: std::marker::PhantomData,
     };
     let extractor = ArticleExtractor::new();
@@ -459,8 +459,8 @@ pub fn crawl_many_with_stats<T: Transport>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rsnews::http::mock::MockTransport;
-    use crate::rsnews::http::RetryPolicy;
+    use crate::http::mock::MockTransport;
+    use crate::http::RetryPolicy;
 
     fn client(mock: MockTransport) -> Client<MockTransport> {
         Client::new(mock).with_retry(RetryPolicy { max_attempts: 1, base_delay_ms: 0, max_delay_ms: 0 })

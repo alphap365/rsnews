@@ -3,10 +3,10 @@
 
 use std::collections::HashSet;
 
-use crate::rsnews::html::{Document, NodeId};
-use crate::rsnews::util::dates;
-use crate::rsnews::util::url;
-use crate::rsnews::util::url::UrlExt as _;
+use crate::html::{Document, NodeId};
+use crate::util::dates;
+use crate::util::url;
+use crate::util::url::UrlExt as _;
 
 use super::common::{
     absolutize, clean_author_name, dedupe_strings, document_element, is_junk_image, root_lang,
@@ -221,6 +221,8 @@ fn extract_text(doc: &Document) -> (String, Option<NodeId>) {
                 parts.push(t);
             }
         }
+        // Drop repeated paragraphs before joining destroys boundaries.
+        let parts = super::common::dedupe_segments(parts);
         let text = parts.join(" ");
         if text.chars().count() >= MIN_TEXT_LENGTH {
             return (text, Some(top));
@@ -238,7 +240,7 @@ fn fallback_text(doc: &Document) -> String {
         .filter(|t| t.chars().count() > 120)
         .collect();
     if texts.len() >= FALLBACK_MIN_PARAGRAPHS {
-        return texts.join("\n\n");
+        return super::common::dedupe_segments(texts).join("\n\n");
     }
     let full = text_content_skipping(doc, root, FALLBACK_STRIP_TAGS);
     let mut chunks: Vec<String> = Vec::new();
@@ -587,7 +589,7 @@ pub(crate) fn extract(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rsnews::extract::common::all_needed;
+    use crate::extract::common::all_needed;
 
     const NOW: i64 = 1_785_000_000;
 

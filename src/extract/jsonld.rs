@@ -4,9 +4,9 @@
 //! `@graph` containers, and lets article-typed items override fields from
 //! non-article items. Mirrors `JsonLdStrategy` in `core/strategies.py`.
 
-use crate::rsnews::html::Document;
+use crate::html::Document;
 use serde_json::Value;
-use crate::rsnews::util::dates;
+use crate::util::dates;
 
 use super::common::{
     absolutize, clean_author_name, dedupe_strings, take_first_chars, valid_date, Needed, Partial,
@@ -137,7 +137,7 @@ pub(crate) fn extract(
         // some publishers emit a second schema block whose datePublished is
         // really the modified time (CIO shape), which would otherwise
         // override the true publish date during merging.
-        let mut best: Option<crate::rsnews::util::dates::DateTime> = None;
+        let mut best: Option<crate::util::dates::DateTime> = None;
         for item in parse_json_ld_items(doc) {
             let schema_type = item.get("@type").map(value_to_string).unwrap_or_default();
             if !(schema_type.contains("Article") || schema_type.contains("BlogPosting")) {
@@ -334,8 +334,8 @@ fn extract_videos(ld: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rsnews::extract::common::{all_needed, Needed};
-    use crate::rsnews::html::Document;
+    use crate::extract::common::{all_needed, Needed};
+    use crate::html::Document;
 
     fn needed(fields: &[&'static str]) -> Needed {
         fields.iter().copied().collect()

@@ -1,7 +1,7 @@
 //! OpenGraph / Twitter Card / article meta-tag strategy, mirroring
 //! `OpenGraphStrategy` in `core/strategies.py`.
 
-use crate::rsnews::html::Document;
+use crate::html::Document;
 
 use super::common::{
     absolutize, clean_author_name, dedupe_strings, is_junk_image, link_href, meta_first,
@@ -226,7 +226,7 @@ pub(crate) fn extract(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rsnews::extract::common::all_needed;
+    use crate::extract::common::all_needed;
 
     const NOW: i64 = 1_785_000_000;
     const URL: &str = "https://example.com/news/story";

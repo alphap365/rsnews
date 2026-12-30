@@ -4,8 +4,8 @@
 //! a `Transport` for the exchange tier); everything else delegates to the
 //! `util::url` domain helpers.
 
-use crate::rsnews::http::{Client, Transport};
-use crate::rsnews::util::url;
+use crate::http::{Client, Transport};
+use crate::util::url;
 
 pub fn is_google_news_url(url: &str) -> bool {
     url::is_google_news(url)
@@ -16,7 +16,7 @@ pub fn resolve_url<T: Transport>(client: &Client<T>, url: &str) -> String {
     if !is_google_news_url(url) {
         return url.to_string();
     }
-    crate::rsnews::feeds::google_news::resolve_url(client, url)
+    crate::feeds::google_news::resolve_url(client, url)
 }
 
 /// Resolve Google News redirects if present.

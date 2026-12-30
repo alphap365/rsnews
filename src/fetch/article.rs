@@ -5,10 +5,10 @@
 //! “no text” as the failure signal. (Python's Playwright `js` path was
 //! dropped in the Phase 5 slim-down; there is no JS rendering here.)
 
-use crate::rsnews::extract::ExtractedArticle;
-use crate::rsnews::http::{Client, Request, Transport};
-use crate::rsnews::model::Article;
-use crate::rsnews::util::url::UrlExt as _;
+use crate::extract::ExtractedArticle;
+use crate::http::{Client, Request, Transport};
+use crate::model::Article;
+use crate::util::url::UrlExt as _;
 
 pub const DEFAULT_TIMEOUT: u64 = 15;
 
@@ -46,15 +46,57 @@ fn empty_result(url: &str) -> Article {
 
 /// Fetch `url` and extract a full article. Never errors.
 pub fn get_article<T: Transport>(client: &Client<T>, url: &str, timeout_secs: u64) -> Article {
+    get_article_with_rules(client, url, timeout_secs, &crate::extract::SiteRules::default())
+}
+
+/// Like [`get_article`] but applies declarative [`crate::extract::SiteRules`].
+pub fn get_article_with_rules<T: Transport>(
+    client: &Client<T>,
+    url: &str,
+    timeout_secs: u64,
+    rules: &crate::extract::SiteRules,
+) -> Article {
     let response = match client.send(Request::get(url).timeout(timeout_secs)) {
         Ok(resp) if resp.is_success() => resp,
         _ => return empty_result(url),
     };
+    let content_type = response
+        .header("content-type")
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if content_type.contains("pdf") {
+        match crate::pdf::extract_text(&response.body) {
+            Ok(text) if !text.trim().is_empty() => {
+                let first_line = text.lines().next().unwrap_or("").trim();
+                let title = if first_line.chars().count() <= 160 && !first_line.is_empty() {
+                    first_line.to_string()
+                } else {
+                    String::new()
+                };
+                let extracted = ExtractedArticle {
+                    title: title.clone(),
+                    description: crate::util::text::take_chars(&text, 500),
+                    text,
+                    ..Default::default()
+                };
+                let mut article = article_from_extracted(url, &extracted);
+                article.source = crate::util::url::parse(url)
+                    .map(|parsed| parsed.bare_domain())
+                    .unwrap_or_default();
+                return article;
+            }
+            _ => {}
+        }
+    }
     let html = response.text();
-    let extracted = crate::rsnews::extract::extract_article(&html, Some(url));
+    let extracted = if rules.rules.is_empty() {
+        crate::extract::extract_article(&html, Some(url))
+    } else {
+        crate::extract::extract_with_rules(&html, Some(url), rules)
+    };
     let mut article = article_from_extracted(url, &extracted);
     if article.source.is_empty() {
-        if let Some(parsed) = crate::rsnews::util::url::parse(url) {
+        if let Some(parsed) = crate::util::url::parse(url) {
             article.source = parsed.bare_domain();
         }
     }
@@ -64,8 +106,8 @@ pub fn get_article<T: Transport>(client: &Client<T>, url: &str, timeout_secs: u6
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rsnews::http::mock::MockTransport;
-    use crate::rsnews::http::RetryPolicy;
+    use crate::http::mock::MockTransport;
+    use crate::http::RetryPolicy;
 
     fn client(mock: MockTransport) -> Client<MockTransport> {
         Client::new(mock).with_retry(RetryPolicy { max_attempts: 1, base_delay_ms: 0, max_delay_ms: 0 })

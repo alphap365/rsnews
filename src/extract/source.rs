@@ -1,9 +1,9 @@
 //! Aggregator-aware source resolution, mirroring `core/source_resolver.py`.
 
-use crate::rsnews::html::Document;
+use crate::html::Document;
 use serde_json::Value;
-use crate::rsnews::util::url;
-use crate::rsnews::util::url::UrlExt as _;
+use crate::util::url;
+use crate::util::url::UrlExt as _;
 
 use super::common::link_href;
 

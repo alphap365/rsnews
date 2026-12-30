@@ -3,8 +3,8 @@
 
 use std::collections::HashSet;
 
-use crate::rsnews::html::{Document, NodeId};
-use crate::rsnews::util::dates::{self, DateTime};
+use crate::html::{Document, NodeId};
+use crate::util::dates::{self, DateTime};
 
 pub(crate) const ALL_FIELDS: &[&str] = &[
     "title",
@@ -228,6 +228,31 @@ pub(crate) fn dedupe_strings(items: Vec<String>) -> Vec<String> {
     out
 }
 
+/// Trafilatura-style duplicate removal over segments (paragraphs or
+/// lines, compared whitespace-normalized, at least 50 chars so short
+/// coincidental segments like "Read more" survive), keeping order.
+pub(crate) fn dedupe_segments(segments: Vec<String>) -> Vec<String> {
+    const MIN_DUPLICATE_LENGTH: usize = 50;
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out: Vec<String> = Vec::new();
+    for segment in segments {
+        let key = segment.split_whitespace().collect::<Vec<_>>().join(" ");
+        if key.chars().count() >= MIN_DUPLICATE_LENGTH && !seen.insert(key) {
+            continue;
+        }
+        out.push(segment);
+    }
+    out
+}
+
+/// Line-based variant for already-joined text (fallback paths and
+/// microdata article bodies, where paragraph boundaries survive as
+/// newlines).
+pub(crate) fn dedupe_paragraphs(text: &str) -> String {
+    let segments: Vec<String> = text.lines().map(str::to_string).collect();
+    dedupe_segments(segments).join("\n")
+}
+
 /// Mirrors `strategies._is_junk_image` (case-insensitive substring table).
 pub(crate) fn is_junk_image(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
@@ -268,8 +293,8 @@ pub(crate) fn absolutize(raw: &str, base: Option<&str>) -> String {
         return raw.to_string();
     }
     if let Some(base) = base {
-        if let Some(parsed) = crate::rsnews::util::url::parse(base) {
-            return crate::rsnews::util::url::join(&parsed, raw);
+        if let Some(parsed) = crate::util::url::parse(base) {
+            return crate::util::url::join(&parsed, raw);
         }
     }
     raw.to_string()
