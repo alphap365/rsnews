@@ -5,6 +5,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # Pinned on purpose: the MSRV job must stay on the Cargo.toml
+      # rust-version, not float to the latest toolchain.
+      - dependency-name: "dtolnay/rust-toolchain"
   - package-ecosystem: cargo
     directory: /
     schedule:
