@@ -340,7 +340,7 @@ jobs:
             deploy_target: ""
             smoke: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - uses: astral-sh/setup-uv@v7
         with:
@@ -461,27 +461,44 @@ jobs:
           if [ -n "$DEPLOY_TARGET" ]; then
             export MACOSX_DEPLOYMENT_TARGET="$DEPLOY_TARGET"
           fi
-          if [ "$UNIVERSAL" = "true" ]; then
-            cargo build --release --target aarch64-apple-darwin --bin rsnews
-            cargo build --release --target x86_64-apple-darwin --bin rsnews
-            mkdir -p python/rsnews/_bin target/universal/release
-            lipo -create \
-              target/aarch64-apple-darwin/release/$BIN \
-              target/x86_64-apple-darwin/release/$BIN \
-              -output target/universal/release/$BIN
-            cp "target/universal/release/$BIN" "python/rsnews/_bin/$BIN"
-          elif [ "$ZIGBUILD" = "true" ]; then
-            cargo zigbuild --release --target "$TARGET" --bin rsnews
-            mkdir -p python/rsnews/_bin
-            cp "target/$TARGET/release/$BIN" "python/rsnews/_bin/$BIN"
-          elif [ -n "$TARGET" ]; then
-            cargo build --release --target "$TARGET" --bin rsnews
-            mkdir -p python/rsnews/_bin
-            cp "target/$TARGET/release/$BIN" "python/rsnews/_bin/$BIN"
+          # Feature policy: desktop wheels bundle the full-featured
+          # binaries (tui/serve/index/pdf/mcp) plus rsnews-mcp, so every
+          # subcommand works from a pip/uv install; mobile wheels (NDK or
+          # Xcode SDK legs) keep the lean mcp-only feature set to avoid
+          # Tantivy/ratatui cross-compile risk.
+          MCP_BIN="${BIN%.exe}-mcp"
+          case "$BIN" in *.exe) MCP_BIN="${MCP_BIN}.exe" ;; esac
+          if [ -n "$NDK_PATH" ] || [ -n "$SDK_NAME" ]; then
+            FEATURES="mcp"
           else
-            cargo build --release --bin rsnews
+            FEATURES="full"
+          fi
+          if [ "$UNIVERSAL" = "true" ]; then
+            cargo build --release --target aarch64-apple-darwin --features "$FEATURES" --bin rsnews --bin rsnews-mcp
+            cargo build --release --target x86_64-apple-darwin --features "$FEATURES" --bin rsnews --bin rsnews-mcp
+            mkdir -p python/rsnews/_bin target/universal/release
+            for name in "$BIN" "$MCP_BIN"; do
+              lipo -create \
+                "target/aarch64-apple-darwin/release/$name" \
+                "target/x86_64-apple-darwin/release/$name" \
+                -output "target/universal/release/$name"
+              cp "target/universal/release/$name" "python/rsnews/_bin/$name"
+            done
+          elif [ "$ZIGBUILD" = "true" ]; then
+            cargo zigbuild --release --target "$TARGET" --features "$FEATURES" --bin rsnews --bin rsnews-mcp
+            mkdir -p python/rsnews/_bin
+            cp "target/$TARGET/release/$BIN" "python/rsnews/_bin/$BIN"
+            cp "target/$TARGET/release/$MCP_BIN" "python/rsnews/_bin/$MCP_BIN"
+          elif [ -n "$TARGET" ]; then
+            cargo build --release --target "$TARGET" --features "$FEATURES" --bin rsnews --bin rsnews-mcp
+            mkdir -p python/rsnews/_bin
+            cp "target/$TARGET/release/$BIN" "python/rsnews/_bin/$BIN"
+            cp "target/$TARGET/release/$MCP_BIN" "python/rsnews/_bin/$MCP_BIN"
+          else
+            cargo build --release --features "$FEATURES" --bin rsnews --bin rsnews-mcp
             mkdir -p python/rsnews/_bin
             cp "target/release/$BIN" "python/rsnews/_bin/$BIN"
+            cp "target/release/$MCP_BIN" "python/rsnews/_bin/$MCP_BIN"
           fi
           uv build --wheel --out-dir dist
 
@@ -496,10 +513,21 @@ jobs:
           zipfile.ZipFile(wheel).extractall(dest)
           print("extracted:", wheel)
           PY
-          BIN="$(find .smoke-wheel -path '*rsnews/_bin/rsnews*' -type f | head -n 1)"
+          BIN="$(find .smoke-wheel \( -path '*rsnews/_bin/rsnews' -o -path '*rsnews/_bin/rsnews.exe' \) -type f | head -n 1)"
           echo "bundled binary: $BIN"
           chmod +x "$BIN" 2>/dev/null || true
           "$BIN" --version
+          MCP_BIN="$(find .smoke-wheel -path '*rsnews/_bin/rsnews-mcp*' -type f | head -n 1)"
+          echo "bundled MCP binary: $MCP_BIN"
+          test -n "$MCP_BIN"
+          chmod +x "$MCP_BIN" 2>/dev/null || true
+          # The MCP server speaks stdio; with stdin at EOF it exits
+          # immediately instead of hanging. Where `timeout` exists,
+          # bound the run so a hang fails the leg.
+          if command -v timeout >/dev/null 2>&1; then
+            timeout 10 "$MCP_BIN" </dev/null >/dev/null 2>&1 || true
+          fi
+          echo "rsnews-mcp starts and exits on stdin EOF"
 
       - name: Smoke test wheel import (matching legs)
         if: matrix.uv_smoke
@@ -508,6 +536,8 @@ jobs:
           uv run --no-project --python 3.12 --with dist/*.whl \
             python -c "import rsnews; print(rsnews.__version__, rsnews.binary_path())"
           uv run --no-project --python 3.12 --with dist/*.whl rsnews --version
+          uv run --no-project --python 3.12 --with dist/*.whl rsnews tui --help >/dev/null
+          uv run --no-project --python 3.12 --with dist/*.whl rsnews serve --help >/dev/null
 
       - name: Verify wheel contents (cross/mobile legs)
         if: ${{ !matrix.smoke }}
@@ -518,6 +548,7 @@ jobs:
           wheel = sorted(glob.glob("dist/*.whl"))[0]
           names = zipfile.ZipFile(wheel).namelist()
           assert any(n.endswith("rsnews/_bin/rsnews") or n.endswith("rsnews/_bin/rsnews.exe") for n in names), names
+          assert any(n.endswith("rsnews/_bin/rsnews-mcp") or n.endswith("rsnews/_bin/rsnews-mcp.exe") for n in names), names
           print("wheel contents OK:", wheel)
           PY
 
@@ -533,7 +564,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true

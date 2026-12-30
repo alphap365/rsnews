@@ -1,9 +1,15 @@
-# Publish a completed Build run's artifacts to PyPI (no rebuild here).
+# Publish a completed Build run's artifacts to PyPI, and the crate to
+# crates.io, from this single dispatch (wheels are not rebuilt here;
+# `cargo publish` does its own verification build of the package).
 # Flow: tag vX.Y.Z -> Build workflow (all platform wheels + sdist) ->
-# dispatch this workflow with that run's id to upload its artifacts.
+# dispatch this workflow with that run's id.
 # One-time setup (trusted publishing, no API tokens in CI):
-#   pypi.org: pending publisher — owner/repo of this repository,
-#     workflow `publish.yml`, environment `pypi`
+#   PyPI: pending publisher — owner/repo of this repository,
+#     workflow `publish.yml`, environment `pypi`.
+#   crates.io: crate Settings -> Trusted Publishing for this repo,
+#     workflow `publish.yml`, environment `crates-io`. A brand-new
+#     crate name must be claimed first with a classic token (secret
+#     CARGO_REGISTRY_TOKEN), then switched to trusted publishing.
 name: Publish
 
 on:
@@ -33,7 +39,7 @@ jobs:
     outputs:
       version: ${{ steps.check.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.tag }}
 
@@ -102,6 +108,44 @@ jobs:
 
       - name: List artifacts to publish
         shell: bash
-        run: ls -la dist/
+        run: |
+          ls -la dist/
+          ls dist/*.whl >/dev/null
+          ls dist/*.tar.gz >/dev/null
+          echo "wheels and sdist present"
 
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  publish-crates:
+    name: Publish to crates.io
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # Configure this environment in crates.io Trusted Publishing
+    # (and optionally add required reviewers in repo Settings).
+    environment:
+      name: crates-io
+      url: https://crates.io/crates/rsnews
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Run full test suite
+        run: cargo test --features full
+
+      - name: Exchange GitHub OIDC token for a crates.io token
+        id: auth
+        uses: rust-lang/crates-io-auth-action@v1
+
+      - name: Publish to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --locked
