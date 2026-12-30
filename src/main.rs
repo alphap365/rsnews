@@ -1,15 +1,20 @@
 //! rsnews CLI — mirrors `cli.py` in the Python package.
 //!
 //! Subcommands: fetch, search, extract, discover, search-site, cluster,
-//! summarize, export, tui (stub until the `tui` feature lands).
+//! summarize, export, opml, source, watchlist, index, query, serve, tui,
+//! completions, man.
 //! Shared `--format/--save/--export-*` output flags work like Python's.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
+use clap_complete::{generate, Shell};
+use clap_mangen::Man;
 use serde_json::Value;
 
+use rsnews::cache::{default_cache_path, FeedCache, RedbCache};
 use rsnews::config::{DiscoveryConfig, FetchConfig, SearchConfig};
 use rsnews::error::Result;
 use rsnews::export::{CsvOptions, JsonOptions, MarkdownOptions};
@@ -51,8 +56,133 @@ enum Command {
     Export(ExportArgs),
     /// Fetch articles from every feed in an OPML subscription list file.
     Opml(OpmlArgs),
+    /// Search an additional keyless source (hackernews, bluesky, arxiv, pubmed).
+    Source(SourceArgs),
+    /// Save, list, remove, or run named watchlists with new-article diffing.
+    Watchlist(WatchlistArgs),
+    /// Add saved articles from a JSON file to the persistent Tantivy index (`index` feature).
+    Index(IndexArgs),
+    /// Query the persistent Tantivy index (`index` feature).
+    Query(QueryArgs),
+    /// Start the local HTTP/JSON + SSE service (`serve` feature).
+    Serve(ServeArgs),
     /// Launch the interactive terminal UI (requires `tui` feature).
     Tui(TuiArgs),
+    /// Generate a shell completion script (bash, zsh, fish, powershell, elvish).
+    Completions(CompletionsArgs),
+    /// Generate a roff man page.
+    Man,
+}
+
+#[derive(Args)]
+struct ServeArgs {
+    /// Interface/address to bind.
+    #[arg(long = "host", default_value = "127.0.0.1")]
+    host: String,
+    /// TCP port to listen on.
+    #[arg(long = "port", default_value_t = 8787)]
+    port: u16,
+}
+
+#[derive(Args)]
+struct IndexArgs {
+    /// Saved JSON file of articles (array, or object with `articles`/`clusters`).
+    input: String,
+    /// Index directory (default: `$RSNEWS_INDEX_DIR` or `<cache dir>/index`).
+    #[arg(long = "dir", value_name = "DIR")]
+    dir: Option<String>,
+}
+
+#[derive(Args)]
+struct QueryArgs {
+    /// Full-text query (terms, phrases in quotes, boolean operators).
+    query: String,
+    /// Index directory (default: `$RSNEWS_INDEX_DIR` or `<cache dir>/index`).
+    #[arg(long = "dir", value_name = "DIR")]
+    dir: Option<String>,
+    #[arg(long = "limit", default_value_t = 20)]
+    limit: usize,
+    /// Filter by exact source name.
+    #[arg(long = "source")]
+    source: Option<String>,
+    /// Filter by language code.
+    #[arg(long = "language")]
+    language: Option<String>,
+    /// Filter by category.
+    #[arg(long = "category")]
+    category: Option<String>,
+    /// Inclusive lower publish date bound (YYYY-MM-DD).
+    #[arg(long = "from", value_name = "YYYY-MM-DD")]
+    from_date: Option<String>,
+    /// Inclusive upper publish date bound (YYYY-MM-DD).
+    #[arg(long = "to", value_name = "YYYY-MM-DD")]
+    to_date: Option<String>,
+    #[command(flatten)]
+    output: OutputArgs,
+}
+
+#[derive(Args)]
+struct WatchlistArgs {
+    #[command(subcommand)]
+    action: WatchlistAction,
+}
+
+#[derive(Subcommand)]
+enum WatchlistAction {
+    /// Save (or replace) a watchlist.
+    Add(WatchlistAddArgs),
+    /// List saved watchlist names.
+    List,
+    /// Delete a watchlist and its seen-article state.
+    Remove(WatchlistRemoveArgs),
+    /// Run a watchlist and print only articles not seen on previous runs.
+    Run(WatchlistRunArgs),
+}
+
+#[derive(Args)]
+struct WatchlistAddArgs {
+    /// Watchlist name.
+    name: String,
+    /// Keyword query (optional when --category is given).
+    query: Option<String>,
+    /// Additional keyless source: hackernews, bluesky, arxiv, pubmed.
+    #[arg(long = "source")]
+    source: Option<String>,
+    /// Category feed for fetch-style watchlists (query omitted).
+    #[arg(long = "category", value_parser = clap::builder::PossibleValuesParser::new(CATEGORIES))]
+    category: Option<String>,
+    #[arg(long = "language")]
+    language: Option<String>,
+    #[arg(long = "country")]
+    country: Option<String>,
+    #[arg(long = "mode", value_parser = ["any", "all", "exact_phrase"], default_value = "any")]
+    mode: String,
+    #[arg(long = "limit", default_value_t = 20)]
+    limit: usize,
+}
+
+#[derive(Args)]
+struct WatchlistRemoveArgs {
+    /// Watchlist name.
+    name: String,
+}
+
+#[derive(Args)]
+struct WatchlistRunArgs {
+    /// Watchlist name.
+    name: String,
+    /// Include already-seen articles as well as new ones.
+    #[arg(long = "all")]
+    all: bool,
+    #[command(flatten)]
+    output: OutputArgs,
+}
+
+#[derive(Args)]
+struct CompletionsArgs {
+    /// Shell to generate completions for.
+    #[arg(value_parser = ["bash", "zsh", "fish", "powershell", "elvish"])]
+    shell: String,
 }
 
 #[derive(Args, Clone, Default)]
@@ -78,7 +208,22 @@ struct OutputArgs {
     /// Write labeled plain-text context to FILE.
     #[arg(long = "export-text", value_name = "FILE")]
     export_text: Option<String>,
-    /// Document title for the Markdown export.
+    /// Write an RSS 2.0 feed to FILE.
+    #[arg(long = "export-rss", value_name = "FILE")]
+    export_rss: Option<String>,
+    /// Write an Atom 1.0 feed to FILE.
+    #[arg(long = "export-atom", value_name = "FILE")]
+    export_atom: Option<String>,
+    /// Write a JSON Feed 1.1 document to FILE.
+    #[arg(long = "export-jsonfeed", value_name = "FILE")]
+    export_jsonfeed: Option<String>,
+    /// Write a self-contained HTML digest to FILE.
+    #[arg(long = "export-html", value_name = "FILE")]
+    export_html: Option<String>,
+    /// Write NDJSON (one JSON article per line) to FILE.
+    #[arg(long = "export-ndjson", value_name = "FILE")]
+    export_ndjson: Option<String>,
+    /// Document/feed title for Markdown, feed, and HTML exports.
     #[arg(long = "export-title", value_name = "TITLE")]
     export_title: Option<String>,
     /// Markdown export: include every cluster member, not just representatives.
@@ -100,6 +245,9 @@ struct FilterArgs {
     /// How --topic terms combine.
     #[arg(long = "topic-mode", value_parser = ["any", "all", "exact_phrase"], default_value = "any")]
     topic_mode: String,
+    /// Drop near-duplicate articles using SimHash over title + body.
+    #[arg(long = "near-dedupe")]
+    near_dedupe: bool,
 }
 
 #[derive(Args, Clone, Default)]
@@ -191,9 +339,12 @@ struct SearchArgs {
 struct ExtractArgs {
     /// Article URL.
     url: String,
-    /// Use headless-browser rendering (falls back to plain HTTP).
+    /// Timeout in seconds.
     #[arg(long = "timeout", default_value_t = 15)]
     timeout: u64,
+    /// Declarative site rules JSON file (CSS selectors per field).
+    #[arg(long = "rules", value_name = "FILE")]
+    rules: Option<String>,
     #[command(flatten)]
     output: OutputArgs,
 }
@@ -331,7 +482,22 @@ struct ExportArgs {
     /// Write labeled plain text to FILE.
     #[arg(long = "text", value_name = "FILE")]
     text: Option<String>,
-    /// Document title for the Markdown export.
+    /// Write an RSS 2.0 feed to FILE.
+    #[arg(long = "rss", value_name = "FILE")]
+    rss: Option<String>,
+    /// Write an Atom 1.0 feed to FILE.
+    #[arg(long = "atom", value_name = "FILE")]
+    atom: Option<String>,
+    /// Write a JSON Feed 1.1 document to FILE.
+    #[arg(long = "jsonfeed", value_name = "FILE")]
+    jsonfeed: Option<String>,
+    /// Write a self-contained HTML digest to FILE.
+    #[arg(long = "html", value_name = "FILE")]
+    html: Option<String>,
+    /// Write NDJSON (one JSON record per line) to FILE.
+    #[arg(long = "ndjson", value_name = "FILE")]
+    ndjson: Option<String>,
+    /// Document/feed title for Markdown, feed, and HTML exports.
     #[arg(long = "title")]
     title: Option<String>,
     /// Markdown: include all cluster members, not just representatives.
@@ -355,7 +521,22 @@ struct OpmlArgs {
 }
 
 #[derive(Args)]
+struct SourceArgs {
+    /// Source name.
+    #[arg(value_parser = ["hackernews", "bluesky", "arxiv", "pubmed"])]
+    source: String,
+    /// Search query.
+    query: String,
+    #[arg(long = "limit", default_value_t = 10)]
+    limit: usize,
+    #[command(flatten)]
+    output: OutputArgs,
+}
+
+#[derive(Args)]
 struct TuiArgs {
+    /// Optional saved JSON file of articles to browse offline.
+    input: Option<String>,
     #[arg(long = "category", value_parser = clap::builder::PossibleValuesParser::new(CATEGORIES))]
     category: Option<String>,
     /// Initial ISO 639-1 language code.
@@ -515,7 +696,16 @@ fn format_of(output: &OutputArgs, config: &Value) -> String {
         .unwrap_or_else(|| "pretty".into())
 }
 
+fn export_title(output: &OutputArgs) -> String {
+    output
+        .export_title
+        .clone()
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| "rsnews digest".into())
+}
+
 fn run_exports_articles(articles: &[Article], output: &OutputArgs) -> Result<()> {
+    let title = export_title(output);
     if let Some(path) = &output.export_md {
         let opts = MarkdownOptions {
             title: output.export_title.clone(),
@@ -541,10 +731,31 @@ fn run_exports_articles(articles: &[Article], output: &OutputArgs) -> Result<()>
         export::to_text(articles, Some(Path::new(path)), true, None)?;
         eprintln!("Text export written to {path}");
     }
+    if let Some(path) = &output.export_rss {
+        export::to_rss(articles, Some(Path::new(path)), &title)?;
+        eprintln!("RSS feed written to {path}");
+    }
+    if let Some(path) = &output.export_atom {
+        export::to_atom(articles, Some(Path::new(path)), &title)?;
+        eprintln!("Atom feed written to {path}");
+    }
+    if let Some(path) = &output.export_jsonfeed {
+        export::to_json_feed(articles, Some(Path::new(path)), &title)?;
+        eprintln!("JSON Feed written to {path}");
+    }
+    if let Some(path) = &output.export_html {
+        export::to_html_digest(articles, Some(Path::new(path)), &title)?;
+        eprintln!("HTML digest written to {path}");
+    }
+    if let Some(path) = &output.export_ndjson {
+        export::to_ndjson(articles, Some(Path::new(path)), false)?;
+        eprintln!("NDJSON export written to {path}");
+    }
     Ok(())
 }
 
 fn run_exports_clusters(clusters: &[Cluster], output: &OutputArgs) -> Result<()> {
+    let title = export_title(output);
     if let Some(path) = &output.export_md {
         let opts = MarkdownOptions {
             title: output.export_title.clone(),
@@ -569,6 +780,30 @@ fn run_exports_clusters(clusters: &[Cluster], output: &OutputArgs) -> Result<()>
     if let Some(path) = &output.export_text {
         export::to_text_clusters(clusters, Some(Path::new(path)), true, None)?;
         eprintln!("Text export written to {path}");
+    }
+    let representatives: Vec<Article> = clusters
+        .iter()
+        .map(|c| c.cluster_to_article())
+        .collect();
+    if let Some(path) = &output.export_rss {
+        export::to_rss(&representatives, Some(Path::new(path)), &title)?;
+        eprintln!("RSS feed written to {path}");
+    }
+    if let Some(path) = &output.export_atom {
+        export::to_atom(&representatives, Some(Path::new(path)), &title)?;
+        eprintln!("Atom feed written to {path}");
+    }
+    if let Some(path) = &output.export_jsonfeed {
+        export::to_json_feed(&representatives, Some(Path::new(path)), &title)?;
+        eprintln!("JSON Feed written to {path}");
+    }
+    if let Some(path) = &output.export_html {
+        export::to_html_digest_clusters(clusters, Some(Path::new(path)), &title)?;
+        eprintln!("HTML digest written to {path}");
+    }
+    if let Some(path) = &output.export_ndjson {
+        export::to_ndjson_clusters(clusters, Some(Path::new(path)), false)?;
+        eprintln!("NDJSON export written to {path}");
     }
     Ok(())
 }
@@ -636,6 +871,14 @@ fn apply_post_processing(
     out
 }
 
+fn maybe_near_dedupe(articles: Vec<Article>, enabled: bool) -> Vec<Article> {
+    if enabled {
+        process::dedupe_articles_near(articles, &process::NearDedupeOptions::default())
+    } else {
+        articles
+    }
+}
+
 fn discovery(args_limit: usize, language: Option<String>, filter: &FilterArgs, content: &ContentArgs) -> DiscoveryConfig {
     DiscoveryConfig {
         max_results: args_limit,
@@ -655,7 +898,11 @@ fn run() -> Result<()> {
         return Ok(());
     };
     let user_cfg = user_config();
-    let client = default_client();
+    let cache = cli_cache();
+    let client = Arc::new(match &cache {
+        Some(cache) => default_client().with_cache(cache.clone()),
+        None => default_client(),
+    });
 
     match command {
         Command::Fetch(args) => {
@@ -690,6 +937,7 @@ fn run() -> Result<()> {
                 args.rank.rank_query.as_deref(),
                 &args.rank.rank_method,
             );
+            let results = maybe_near_dedupe(results, args.filter.near_dedupe);
             emit_articles(&results, &args.output, &user_cfg)
         }
         Command::Search(args) => {
@@ -725,6 +973,7 @@ fn run() -> Result<()> {
                         args.rank.rank_query.as_deref(),
                         &args.rank.rank_method,
                     );
+                    let batch = maybe_near_dedupe(batch, args.filter.near_dedupe);
                     emit_articles(&batch, &args.output, &user_cfg)?;
                 }
                 Ok(())
@@ -737,11 +986,18 @@ fn run() -> Result<()> {
                     args.rank.rank_query.as_deref(),
                     &args.rank.rank_method,
                 );
+                let results = maybe_near_dedupe(results, args.filter.near_dedupe);
                 emit_articles(&results, &args.output, &user_cfg)
             }
         }
         Command::Extract(args) => {
-            let article: Article = api::get_article(&client, &args.url, args.timeout);
+            let article: Article = match &args.rules {
+                Some(path) => {
+                    let rules = rsnews::extract::SiteRules::from_file(Path::new(path))?;
+                    api::get_article_with_rules(&client, &args.url, args.timeout, &rules)
+                }
+                None => api::get_article(&client, &args.url, args.timeout),
+            };
             let value = article.to_json();
             if let Some(save) = &args.output.save {
                 save_json(&value, save)?;
@@ -861,39 +1117,39 @@ fn run() -> Result<()> {
                 && args.jsonld.is_none()
                 && args.csv.is_none()
                 && args.text.is_none()
+                && args.rss.is_none()
+                && args.atom.is_none()
+                && args.jsonfeed.is_none()
+                && args.html.is_none()
+                && args.ndjson.is_none()
             {
                 return Err(rsnews::Error::config(
-                    "export: provide one or more of --md, --json, --jsonld, --csv, --text",
+                    "export: provide one or more of --md, --json, --jsonld, --csv, --text, --rss, --atom, --jsonfeed, --html, --ndjson",
                 ));
             }
             let text = std::fs::read_to_string(&args.input)?;
             let payload: Value = serde_json::from_str(&text)
                 .map_err(|e| rsnews::Error::config(format!("invalid JSON in {}: {e}", args.input)))?;
             let (articles, clusters) = parse_export_payload(&payload);
+            let output = OutputArgs {
+                export_md: args.md.clone(),
+                export_json: args.json.clone(),
+                export_jsonld: args.jsonld.clone(),
+                export_csv: args.csv.clone(),
+                export_text: args.text.clone(),
+                export_rss: args.rss.clone(),
+                export_atom: args.atom.clone(),
+                export_jsonfeed: args.jsonfeed.clone(),
+                export_html: args.html.clone(),
+                export_ndjson: args.ndjson.clone(),
+                export_title: args.title.clone(),
+                export_all_members: args.all_members,
+                ..Default::default()
+            };
             if let Some(clusters) = &clusters {
-                let output = OutputArgs {
-                    export_md: args.md.clone(),
-                    export_json: args.json.clone(),
-                    export_jsonld: args.jsonld.clone(),
-                    export_csv: args.csv.clone(),
-                    export_text: args.text.clone(),
-                    export_title: args.title.clone(),
-                    export_all_members: args.all_members,
-                    ..Default::default()
-                };
                 run_exports_clusters(clusters, &output)?;
             } else {
                 let articles = articles.unwrap_or_default();
-                let output = OutputArgs {
-                    export_md: args.md.clone(),
-                    export_json: args.json.clone(),
-                    export_jsonld: args.jsonld.clone(),
-                    export_csv: args.csv.clone(),
-                    export_text: args.text.clone(),
-                    export_title: args.title.clone(),
-                    export_all_members: args.all_members,
-                    ..Default::default()
-                };
                 run_exports_articles(&articles, &output)?;
             }
             Ok(())
@@ -903,13 +1159,224 @@ fn run() -> Result<()> {
             let articles = api::articles_from_opml(&client, &xml, args.per_feed, args.limit);
             emit_articles(&articles, &args.output, &user_cfg)
         }
+        Command::Source(args) => {
+            let results = api::search_source(&client, &args.source, &args.query, args.limit)?;
+            emit_articles(&results, &args.output, &user_cfg)
+        }
+        Command::Watchlist(args) => {
+            let cache = cache.clone().ok_or_else(|| {
+                rsnews::Error::config(
+                    "watchlist requires the local cache (unset RSNEWS_NO_CACHE / check cache dir permissions)",
+                )
+            })?;
+            let cache_ref: &dyn FeedCache = cache.as_ref();
+            match args.action {
+                WatchlistAction::Add(add) => {
+                    let mut watchlist = rsnews::Watchlist::new(
+                        add.name.clone(),
+                        add.query.clone().unwrap_or_default(),
+                    );
+                    watchlist.source = add.source.clone();
+                    watchlist.category = add.category.clone();
+                    watchlist.language = add.language.clone();
+                    watchlist.country = add.country.clone();
+                    watchlist.mode = add.mode.clone();
+                    watchlist.limit = add.limit;
+                    rsnews::save_watchlist(cache_ref, &watchlist)?;
+                    eprintln!("Saved watchlist {:?}", watchlist.name);
+                    Ok(())
+                }
+                WatchlistAction::List => {
+                    let lists = rsnews::list_watchlists(cache_ref);
+                    if lists.is_empty() {
+                        println!("No watchlists saved.");
+                    } else {
+                        for w in lists {
+                            let target = match (&w.source, &w.category, w.query.as_str()) {
+                                (Some(source), _, q) => format!("{source}:{q}"),
+                                (None, Some(cat), "") => format!("category={cat}"),
+                                (None, _, q) => q.to_string(),
+                            };
+                            println!("{}\t{}\t(limit {})", w.name, target, w.limit);
+                        }
+                    }
+                    Ok(())
+                }
+                WatchlistAction::Remove(remove) => {
+                    if rsnews::delete_watchlist(cache_ref, &remove.name)? {
+                        eprintln!("Removed watchlist {:?}", remove.name);
+                        Ok(())
+                    } else {
+                        Err(rsnews::Error::config(format!(
+                            "watchlist {:?} not found",
+                            remove.name
+                        )))
+                    }
+                }
+                WatchlistAction::Run(run) => {
+                    let results = rsnews::run_watchlist(&client, cache_ref, &run.name, run.all)?;
+                    emit_articles(&results, &run.output, &user_cfg)
+                }
+            }
+        }
+        Command::Index(args) => {
+            #[cfg(feature = "index")]
+            {
+                let dir = args
+                    .dir
+                    .as_deref()
+                    .map(PathBuf::from)
+                    .unwrap_or_else(default_index_dir);
+                let articles = load_articles_file(&args.input)?;
+                let mut index = rsnews::ArticleIndex::open(&dir)?;
+                let count = index.add_articles(&articles)?;
+                eprintln!("Indexed {count} article(s) into {}", dir.display());
+                Ok(())
+            }
+            #[cfg(not(feature = "index"))]
+            {
+                let _ = args;
+                Err(rsnews::Error::Unsupported(
+                    "index: rebuild with `--features index` to enable the Tantivy index".into(),
+                ))
+            }
+        }
+        Command::Query(args) => {
+            #[cfg(feature = "index")]
+            {
+                let dir = args
+                    .dir
+                    .as_deref()
+                    .map(PathBuf::from)
+                    .unwrap_or_else(default_index_dir);
+                let index = rsnews::ArticleIndex::open(&dir)?;
+                let options = rsnews::IndexQuery {
+                    limit: args.limit,
+                    source: args.source.clone(),
+                    language: args.language.clone(),
+                    category: args.category.clone(),
+                    from_date: args.from_date.clone(),
+                    to_date: args.to_date.clone(),
+                };
+                let results = index.search(&args.query, &options)?;
+                emit_articles(&results, &args.output, &user_cfg)
+            }
+            #[cfg(not(feature = "index"))]
+            {
+                let _ = args;
+                Err(rsnews::Error::Unsupported(
+                    "query: rebuild with `--features index` to enable the Tantivy index".into(),
+                ))
+            }
+        }
+        Command::Serve(args) => {
+            #[cfg(feature = "serve")]
+            {
+                rsnews::serve::serve(Arc::clone(&client), &args.host, args.port)
+            }
+            #[cfg(not(feature = "serve"))]
+            {
+                let _ = args;
+                Err(rsnews::Error::Unsupported(
+                    "serve: rebuild with `--features serve` to enable the HTTP service".into(),
+                ))
+            }
+        }
         Command::Tui(args) => {
-            let _ = (args.category, args.language, args.sort);
-            Err(rsnews::Error::Unsupported(
-                "tui: terminal UI is not built in this binary (feature `tui`, Phase 5)".into(),
-            ))
+            #[cfg(feature = "tui")]
+            {
+                let config = FetchConfig {
+                    category: args.category.clone().unwrap_or_else(|| "general".into()),
+                    sort_by: args
+                        .sort
+                        .clone()
+                        .or_else(|| cfg_str(&user_cfg, "sort_by").map(str::to_string))
+                        .unwrap_or_else(|| "date".into()),
+                    discovery: DiscoveryConfig {
+                        language: args
+                            .language
+                            .clone()
+                            .or_else(|| cfg_str(&user_cfg, "language").map(str::to_string)),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                rsnews::ui::run_tui(Arc::clone(&client), &config, args.input.as_deref())?;
+                Ok(())
+            }
+            #[cfg(not(feature = "tui"))]
+            {
+                let _ = (args.category, args.language, args.sort, args.input);
+                Err(rsnews::Error::Unsupported(
+                    "tui: rebuild with `--features tui` to enable the terminal UI".into(),
+                ))
+            }
+        }
+        Command::Completions(args) => {
+            let shell = match args.shell.as_str() {
+                "bash" => Shell::Bash,
+                "zsh" => Shell::Zsh,
+                "fish" => Shell::Fish,
+                "powershell" => Shell::PowerShell,
+                "elvish" => Shell::Elvish,
+                other => {
+                    return Err(rsnews::Error::config(format!(
+                        "completions: unsupported shell {other:?}"
+                    )));
+                }
+            };
+            let mut cmd = Cli::command();
+            generate(shell, &mut cmd, "rsnews", &mut std::io::stdout());
+            Ok(())
+        }
+        Command::Man => {
+            let man = Man::new(Cli::command());
+            let mut buf = Vec::new();
+            man.render(&mut buf)?;
+            print!("{}", String::from_utf8_lossy(&buf));
+            Ok(())
         }
     }
+}
+
+fn cli_cache() -> Option<Arc<RedbCache>> {
+    if std::env::var_os("RSNEWS_NO_CACHE").is_some() {
+        return None;
+    }
+    RedbCache::new(default_cache_path()).ok().map(Arc::new)
+}
+
+#[cfg(feature = "index")]
+fn default_index_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("RSNEWS_INDEX_DIR") {
+        return PathBuf::from(dir);
+    }
+    default_cache_path().with_file_name("index")
+}
+
+#[cfg(feature = "index")]
+fn load_articles_file(path: &str) -> Result<Vec<Article>> {
+    let text = std::fs::read_to_string(path)?;
+    let payload: Value = serde_json::from_str(&text)
+        .map_err(|e| rsnews::Error::config(format!("invalid JSON in {path}: {e}")))?;
+    let (articles, clusters) = parse_export_payload(&payload);
+    let mut out = articles.unwrap_or_default();
+    if let Some(clusters) = clusters {
+        for cluster in clusters {
+            out.push(cluster.representative.clone());
+            out.extend(cluster.articles);
+        }
+    }
+    Ok(out)
+}
+
+fn init_tracing() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .try_init();
 }
 
 fn parse_export_payload(payload: &Value) -> (Option<Vec<Article>>, Option<Vec<Cluster>>) {
@@ -935,6 +1402,7 @@ fn parse_export_payload(payload: &Value) -> (Option<Vec<Article>>, Option<Vec<Cl
 }
 
 fn main() -> ExitCode {
+    init_tracing();
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
