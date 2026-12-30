@@ -23,6 +23,16 @@ on:
         description: 'Build workflow run id whose artifacts to publish'
         required: true
         type: string
+      publish_pypi:
+        description: 'Publish wheels/sdist to PyPI'
+        required: false
+        type: boolean
+        default: true
+      publish_crates:
+        description: 'Publish crate to crates.io (disable if this version was already published manually)'
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -84,6 +94,7 @@ jobs:
   publish-pypi:
     name: Publish to PyPI
     needs: validate
+    if: ${{ inputs.publish_pypi }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Configure this environment in Settings → Environments with a
@@ -119,6 +130,7 @@ jobs:
   publish-crates:
     name: Publish to crates.io
     needs: validate
+    if: ${{ inputs.publish_crates }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     # Configure this environment in crates.io Trusted Publishing
