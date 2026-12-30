@@ -12,7 +12,7 @@ use std::path::Path;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use serde_json::Value;
 
-use crate::rsnews::error::{Error, Result};
+use crate::error::{Error, Result};
 
 use super::FeedCache;
 
@@ -196,12 +196,20 @@ impl FeedCache for RedbCache {
         let _ = txn.commit();
         removed
     }
+
+    fn keys(&self, namespace: &str) -> Vec<String> {
+        let prefix = format!("{namespace}\u{0}");
+        let keys = self.keys_with_prefix(&prefix).unwrap_or_default();
+        keys.into_iter()
+            .filter_map(|key| key.strip_prefix(&prefix).map(str::to_string))
+            .collect()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rsnews::cache::profile::{load_user_profile, store_user_profile, UserProfile};
+    use crate::cache::profile::{load_user_profile, store_user_profile, UserProfile};
 
     fn temp_cache() -> (RedbCache, std::path::PathBuf) {
         let nanos = std::time::SystemTime::now()

@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use crate::rsnews::error::Result;
+use crate::error::Result;
 
 use super::{Method, Request, Response, Transport};
 
@@ -91,7 +91,7 @@ impl Transport for MockTransport {
     fn send(&self, request: &Request) -> Result<Response> {
         self.inner.requests.lock().unwrap().push(request.clone());
         if let Some(message) = self.inner.fail.lock().unwrap().clone() {
-            return Err(crate::rsnews::error::Error::transport(message));
+            return Err(crate::error::Error::transport(message));
         }
         let route = self
             .inner

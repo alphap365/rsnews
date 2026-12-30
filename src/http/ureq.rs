@@ -18,7 +18,7 @@ use ureq::config::Config;
 use ureq::http::header::{HeaderName, HeaderValue};
 use ureq::{Agent, ResponseExt as _};
 
-use crate::rsnews::error::{Error, Result};
+use crate::error::{Error, Result};
 
 use super::{Method, Request, Response, Transport};
 
@@ -111,7 +111,7 @@ impl Transport for UreqTransport {
     fn send(&self, request: &Request) -> Result<Response> {
         // Validate/normalize with the WHATWG parser first: rejects garbage
         // as Config errors and guarantees a URI ureq accepts.
-        let parsed = crate::rsnews::util::url::parse(&request.url)
+        let parsed = crate::util::url::parse(&request.url)
             .ok_or_else(|| Error::Config(format!("invalid URL: {}", request.url)))?;
         let uri = parsed.to_string();
         for (name, value) in &request.headers {
