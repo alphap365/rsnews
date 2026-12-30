@@ -6,11 +6,11 @@
 //! `fetch_raw` fallback chain: Google News → Bing → Yahoo → DDG HTML,
 //! each respecting its `OPEN_NEWS_SKIP_*` env escape hatch.
 
-use crate::rsnews::config::FetchConfig;
-use crate::rsnews::html::Document;
-use crate::rsnews::http::{Client, Request, Transport};
-use crate::rsnews::model::Article;
-use crate::rsnews::util::url;
+use crate::config::FetchConfig;
+use crate::html::Document;
+use crate::http::{Client, Request, Transport};
+use crate::model::Article;
+use crate::util::url;
 
 use super::common::{env_skip, finalize_pure, region_prefix, source_fallback};
 
@@ -91,7 +91,7 @@ pub fn fetch_via_ddg_html<T: Transport>(client: &Client<T>, config: &FetchConfig
     for attempt in 0..3u32 {
         let request = Request::post(&endpoint, body.clone().into_bytes())
             .header("Content-Type", "application/x-www-form-urlencoded")
-            .header("User-Agent", crate::rsnews::util::user_agents::DEFAULT_USER_AGENT)
+            .header("User-Agent", crate::util::user_agents::DEFAULT_USER_AGENT)
             .header("Accept-Language", "en-US,en;q=0.9")
             .header("Referer", "https://duckduckgo.com/")
             .timeout(20);
@@ -173,7 +173,7 @@ pub fn parse_ddg_html(html_text: &str, limit: usize) -> Vec<Article> {
         let agg = url::aggregator_domain_name(&real_url).map(str::to_string);
         let source = agg.clone().unwrap_or_else(|| source_fallback(&real_url));
         let mut article = Article::new(title, real_url, source);
-        article.description = crate::rsnews::util::text::take_chars(snippet.trim(), 500);
+        article.description = crate::util::text::take_chars(snippet.trim(), 500);
         article.tier = TIER.into();
         article.aggregator = agg.is_some() || url::is_aggregator_source(&article.source);
         results.push(article);
@@ -201,8 +201,8 @@ mod tests {
 
     #[test]
     fn ddg_html_tier_fetches_and_parses() {
-        use crate::rsnews::http::mock::MockTransport;
-        use crate::rsnews::http::RetryPolicy;
+        use crate::http::mock::MockTransport;
+        use crate::http::RetryPolicy;
         let mock = MockTransport::new();
         mock.on_post(
             DEFAULT_HTML_ENDPOINT,

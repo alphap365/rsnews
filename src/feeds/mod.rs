@@ -11,13 +11,14 @@ pub mod google;
 pub mod google_news;
 pub mod opml;
 pub mod rss;
+pub mod sources;
 pub mod yahoo;
 
-use crate::rsnews::error::Result;
-use crate::rsnews::http::{Client, Request, Transport};
-use crate::rsnews::model::Article;
-use crate::rsnews::util::url;
-use crate::rsnews::util::url::UrlExt as _;
+use crate::error::Result;
+use crate::http::{Client, Request, Transport};
+use crate::model::Article;
+use crate::util::url;
+use crate::util::url::UrlExt as _;
 
 pub use google::{fetch_feed_url, locale_params, search_feed_url, SearchOptions};
 pub use google_news::resolve_url;
@@ -46,9 +47,16 @@ pub fn from_rss<T: Transport + Sync>(
 }
 
 
-/// Resolve Google News links in parallel (scoped threads, max 8), deduped.
-/// Decode is two network round-trips per article; sequential resolution
-/// dominated live search latency. Order-independent (map lookup later).
+/// Cache namespace for decoded Google News URLs (key: article link).
+const GOOGLE_DECODE_CACHE_NS: &str = "google_decode";
+
+/// Resolve Google News links in parallel (scoped threads, 16 at a
+/// time), deduped. Decode is two network round-trips per article;
+/// sequential resolution dominated live search latency, and repeat
+/// decodes dominated reloads — successful decodes are cached in the
+/// client's `FeedCache` (when one is attached) keyed by article link,
+/// since a token's destination never changes. Failures are not
+/// cached, so they retry next time. Order-independent (map lookup).
 pub(crate) fn resolve_links_parallel<T: Transport + Sync>(
     client: &Client<T>,
     links: &[String],
@@ -60,7 +68,20 @@ pub(crate) fn resolve_links_parallel<T: Transport + Sync>(
         }
     }
     let mut map = std::collections::HashMap::new();
-    for chunk in uniq.chunks(8) {
+    let mut misses: Vec<String> = Vec::new();
+    for link in &uniq {
+        let cached = client
+            .cache_get(GOOGLE_DECODE_CACHE_NS, link)
+            .and_then(|value| value.as_str().map(str::to_string))
+            .filter(|resolved| !resolved.is_empty());
+        match cached {
+            Some(resolved) => {
+                map.insert(link.clone(), resolved);
+            }
+            None => misses.push(link.clone()),
+        }
+    }
+    for chunk in misses.chunks(16) {
         let results: Vec<(String, String)> = std::thread::scope(|scope| {
             let handles: Vec<_> = chunk
                 .iter()
@@ -75,7 +96,16 @@ pub(crate) fn resolve_links_parallel<T: Transport + Sync>(
                 .filter(|(link, _)| !link.is_empty())
                 .collect()
         });
-        map.extend(results);
+        for (link, resolved) in results {
+            if resolved != link {
+                client.cache_store(
+                    GOOGLE_DECODE_CACHE_NS,
+                    &link,
+                    serde_json::Value::String(resolved.clone()),
+                );
+            }
+            map.insert(link, resolved);
+        }
     }
     map
 }
@@ -107,8 +137,8 @@ pub fn from_feed<T: Transport + Sync>(
         } else {
             "Unknown RSS".to_string()
         };
-        let description = crate::rsnews::util::text::take_chars(
-            crate::rsnews::util::text::strip_tags(&entry.description).trim(),
+        let description = crate::util::text::take_chars(
+            crate::util::text::strip_tags(&entry.description).trim(),
             500,
         );
         let mut article = Article::new(
@@ -117,6 +147,8 @@ pub fn from_feed<T: Transport + Sync>(
             source,
         );
         article.published = entry.published.clone();
+        article.published_ts =
+            crate::util::dates::parse_datetime(&article.published).map(|dt| dt.unix());
         article.description = description;
         if let Some(tier) = tier {
             article.tier = tier.to_string();
@@ -191,7 +223,7 @@ pub fn search_raw<T: Transport + Sync>(
     let limit = max_results * 2;
     let entries: Vec<rss::FeedEntry> = feed.entries.into_iter().take(limit).collect();
     let mut resolve = |link: &str| google_news::resolve_embedded(link);
-    google::entries_to_articles(entries, limit, false, Some("google"), &mut resolve)
+    google::entries_to_articles(entries, limit, true, Some("google"), &mut resolve)
 }
 
 /// `fetch_raw`: Google News category/location feed.
@@ -208,7 +240,7 @@ pub fn fetch_raw<T: Transport + Sync>(
     let limit = max_results * 2;
     let entries: Vec<rss::FeedEntry> = feed.entries.into_iter().take(limit).collect();
     let mut resolve = |link: &str| google_news::resolve_embedded(link);
-    google::entries_to_articles(entries, limit, false, Some("google"), &mut resolve)
+    google::entries_to_articles(entries, limit, true, Some("google"), &mut resolve)
 }
 
 /// Find an RSS/Atom feed URL advertised on a website (mirrors
@@ -227,7 +259,7 @@ pub fn discover_rss_feed<T: Transport>(
         return None;
     }
     let html = response.text();
-    let doc = crate::rsnews::html::Document::parse_html(&html);
+    let doc = crate::html::Document::parse_html(&html);
 
     for link in doc.by_tag("link") {
         let link_type = doc.attr(link, "type").unwrap_or("");
@@ -291,8 +323,8 @@ pub fn try_fetch_feed<T: Transport>(client: &Client<T>, feed_url: &str) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rsnews::http::mock::MockTransport;
-    use crate::rsnews::http::RetryPolicy;
+    use crate::http::mock::MockTransport;
+    use crate::http::RetryPolicy;
 
     fn mock_client(mock: MockTransport) -> Client<MockTransport> {
         Client::new(mock).with_retry(RetryPolicy {
@@ -300,6 +332,51 @@ mod tests {
             base_delay_ms: 0,
             max_delay_ms: 0,
         })
+    }
+
+    #[test]
+    fn decode_cache_hit_skips_network() {
+        use crate::cache::FeedCache as _;
+        use std::sync::Arc;
+
+        let link = "https://news.google.com/rss/articles/CBMiTOKEN?oc=5&hl=en-US&gl=US&ceid=US:en";
+        let cache = Arc::new(crate::cache::InMemoryCache::new());
+        cache.set(
+            GOOGLE_DECODE_CACHE_NS,
+            link,
+            serde_json::json!("https://publisher.example/story"),
+            None,
+        );
+        // No routes registered: any network attempt would come back
+        // unresolved, so a publisher URL here proves the cache hit.
+        let client = mock_client(MockTransport::new()).with_cache(cache);
+        let map = resolve_links_parallel(&client, &[link.to_string()]);
+        assert_eq!(
+            map.get(link).map(String::as_str),
+            Some("https://publisher.example/story")
+        );
+    }
+
+    #[test]
+    fn fetch_raw_strips_google_html_descriptions() {
+        let feed = r##"<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Top stories</title><link>https://news.google.com/</link>
+<description>Top</description>
+<item><title>Big story - Example Source</title>
+<link>https://news.google.com/rss/articles/CBMiTOKEN?oc=5</link>
+<description><![CDATA[<ol><li><a href="https://news.google.com/rss/articles/CBMiTOKEN?oc=5" target="_blank">Big story title</a>&nbsp;&nbsp;<font color="#6f6f6f">Example Source</font></li><li><a href="https://news.google.com/rss/articles/CBMiOTHER?oc=5" target="_blank">Second title</a>&nbsp;<font color="#6f6f6f">Other Source</font></li></ol>]]></description>
+<source>Example Source</source></item>
+</channel></rss>"##;
+        let url = fetch_feed_url("general", None);
+        let mock = MockTransport::new();
+        mock.on_get(&url, 200, feed);
+        let client = mock_client(mock);
+        let articles = fetch_raw(&client, "general", None, 10);
+        assert_eq!(articles.len(), 1);
+        assert_eq!(
+            articles[0].description,
+            "Big story title Example Source Second title Other Source"
+        );
     }
 
     const FEED_XML: &str = r#"<?xml version="1.0"?>
@@ -322,6 +399,7 @@ mod tests {
         assert_eq!(articles[0].source, "Daily Example");
         assert_eq!(articles[0].description, "Hello world");
         assert_eq!(articles[0].published, "Wed, 02 Oct 2002 13:00:00 GMT");
+        assert_eq!(articles[0].published_ts, Some(1_033_563_600));
         // feed-rs does not expose RSS <source>; falls back to feed title.
         assert_eq!(articles[1].source, "Daily Example");
         assert_eq!(articles[1].description, "Second");

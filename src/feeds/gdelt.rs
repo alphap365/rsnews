@@ -8,10 +8,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::rsnews::http::{Client, Request, Transport};
-use crate::rsnews::model::Article;
-use crate::rsnews::util::dates;
-use crate::rsnews::util::url;
+use crate::http::{Client, Request, Transport};
+use crate::model::Article;
+use crate::util::dates;
+use crate::util::url;
 
 use super::common::{build_url, env_skip};
 
@@ -167,7 +167,7 @@ pub fn parse_artlist(json_text: &str, limit: usize) -> Vec<Article> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rsnews::http::RetryPolicy;
+    use crate::http::RetryPolicy;
 
     fn test_options() -> GdeltOptions {
         GdeltOptions { min_interval: Duration::ZERO, ..Default::default() }
@@ -189,7 +189,7 @@ mod tests {
 
     #[test]
     fn search_raw_hits_endpoint_and_maps() {
-        use crate::rsnews::http::mock::MockTransport;
+        use crate::http::mock::MockTransport;
         let query = "climate+summit";
         let expected_url = format!(
             "{ENDPOINT}?query={query}&mode=ArtList&format=json&timespan=24h&sort=DateDesc&maxrecords=10"

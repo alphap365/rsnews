@@ -1,12 +1,12 @@
 //! Bing News engine — HTML tier first, RSS second. Mirrors
 //! `feeds/bingnews_engine.py`.
 
-use crate::rsnews::config::FetchConfig;
-use crate::rsnews::html::Document;
-use crate::rsnews::http::{Client, Request, Transport};
-use crate::rsnews::model::Article;
-use crate::rsnews::util::dates;
-use crate::rsnews::util::url;
+use crate::config::FetchConfig;
+use crate::html::Document;
+use crate::http::{Client, Request, Transport};
+use crate::model::Article;
+use crate::util::dates;
+use crate::util::url;
 
 use super::common::{
     build_url, env_skip, finalize_pure, region_name, region_prefix, relative_date_iso,
@@ -126,7 +126,7 @@ pub fn parse_html_results(html_text: &str, limit: usize, now_unix: i64) -> Vec<A
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        let body = crate::rsnews::util::text::take_chars(&body, 500);
+        let body = crate::util::text::take_chars(&body, 500);
         if source.is_empty() {
             source = source_fallback(&real_url);
         }

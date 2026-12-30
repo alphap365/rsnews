@@ -1,12 +1,12 @@
 //! Yahoo News engine (Bing white-label results via Yahoo's front-end).
 //! Mirrors `feeds/yahoonews_engine.py`.
 
-use crate::rsnews::config::FetchConfig;
-use crate::rsnews::html::Document;
-use crate::rsnews::http::{Client, Request, Transport};
-use crate::rsnews::model::Article;
-use crate::rsnews::util::dates;
-use crate::rsnews::util::url;
+use crate::config::FetchConfig;
+use crate::html::Document;
+use crate::http::{Client, Request, Transport};
+use crate::model::Article;
+use crate::util::dates;
+use crate::util::url;
 
 use super::common::{build_url, env_skip, finalize_pure, region_prefix, relative_date_iso, source_fallback};
 
@@ -91,7 +91,7 @@ pub fn parse_yahoo_html(html_text: &str, limit: usize, now_unix: i64) -> Vec<Art
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        let body = crate::rsnews::util::text::take_chars(&body, 500);
+        let body = crate::util::text::take_chars(&body, 500);
 
         let date_text = doc
             .descendants_by_tag(li, "span")

@@ -4,11 +4,11 @@
 //! `exact_phrase`, `-exclude`, `after:`/`before:`, `when:`), same locale
 //! parameters, and the same source-name fallbacks.
 
-use crate::rsnews::model::Article;
-use crate::rsnews::util::dates;
-use crate::rsnews::util::text::{strip_tags, take_chars};
-use crate::rsnews::util::url;
-use crate::rsnews::util::url::UrlExt as _;
+use crate::model::Article;
+use crate::util::dates;
+use crate::util::text::{strip_tags, take_chars};
+use crate::util::url;
+use crate::util::url::UrlExt as _;
 
 /// Query knobs matching the Python `SearchConfig` fields that affect URLs.
 #[derive(Clone, Debug)]
@@ -281,7 +281,7 @@ pub fn source_from_title_or_url(source: &str, title: &str, link: &str) -> String
 /// Convert parsed feed entries into articles, optionally stripping HTML from
 /// descriptions. Used by both the Google News engine and direct RSS feeds.
 pub fn entries_to_articles(
-    entries: Vec<crate::rsnews::feeds::rss::FeedEntry>,
+    entries: Vec<crate::feeds::rss::FeedEntry>,
     limit: usize,
     strip_html_descriptions: bool,
     tier: Option<&str>,
@@ -296,7 +296,19 @@ pub fn entries_to_articles(
         let source = source_from_title_or_url(&entry.source, &entry.title, &real_url);
         let mut description = entry.description.clone();
         if strip_html_descriptions {
-            description = strip_tags(&description);
+            // Google wraps descriptions in HTML lists/links; keep the
+            // plain text with whitespace collapsed to single spaces.
+            // Block-level closes become spaces first, or adjacent
+            // headlines jam together once the tags are gone.
+            let spaced = description
+                .replace("</li>", " ")
+                .replace("</p>", " ")
+                .replace("<br>", " ")
+                .replace("<br/>", " ");
+            description = strip_tags(&spaced)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
         }
         let description = take_chars(description.trim(), 500);
         let (top_image, images) = entry.image_fields();
@@ -306,6 +318,8 @@ pub fn entries_to_articles(
             if source.is_empty() { "Google News".to_string() } else { source },
         );
         article.published = entry.published;
+        article.published_ts =
+            crate::util::dates::parse_datetime(&article.published).map(|dt| dt.unix());
         article.description = description;
         if let Some(tier) = tier {
             article.tier = tier.to_string();
@@ -435,7 +449,7 @@ mod tests {
 
     #[test]
     fn entries_normalization_strips_html_and_truncates() {
-        use crate::rsnews::feeds::rss::FeedEntry;
+        use crate::feeds::rss::FeedEntry;
         let entry = FeedEntry {
             title: "Story - CNN".into(),
             link: "https://news.google.com/rss/articles/abc".into(),

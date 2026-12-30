@@ -1,8 +1,8 @@
 //! Shared helpers for the Bing/Yahoo/DuckDuckGo feed engines.
 
-use crate::rsnews::util::dates::{self, DateTime};
-use crate::rsnews::util::text::{strip_tags, take_chars};
-use crate::rsnews::util::url::{self, UrlExt as _};
+use crate::util::dates::{self, DateTime};
+use crate::util::text::{strip_tags, take_chars};
+use crate::util::url::{self, UrlExt as _};
 
 pub(crate) fn build_url(base: &str, params: &[(&str, &str)]) -> String {
     let query: Vec<(String, String)> =

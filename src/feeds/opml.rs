@@ -2,7 +2,7 @@
 //! `outline` elements carrying `xmlUrl` are feeds; nested outlines are
 //! folders (flattened here, order preserved).
 
-use crate::rsnews::html::Document;
+use crate::html::Document;
 
 /// One feed entry from an OPML subscription list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -6,10 +6,10 @@
 //!   2. Online: fetch the article page for `data-n-a-sg` / `data-n-a-ts`,
 //!      then POST to the `batchexecute` RPC to exchange them for the URL.
 
-use crate::rsnews::http::{Client, Request, Transport};
+use crate::http::{Client, Request, Transport};
 use serde_json::Value;
-use crate::rsnews::util::url;
-use crate::rsnews::util::user_agents;
+use crate::util::url;
+use crate::util::user_agents;
 
 const GOOGLE_NEWS_HOST: &str = "news.google.com";
 const BATCHEXECUTE_ENDPOINT: &str =
@@ -359,8 +359,8 @@ pub fn is_google_news_link(input: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rsnews::http::mock::MockTransport;
-    use crate::rsnews::http::RetryPolicy;
+    use crate::http::mock::MockTransport;
+    use crate::http::RetryPolicy;
 
     fn client(mock: MockTransport) -> Client<MockTransport> {
         Client::new(mock).with_retry(RetryPolicy {

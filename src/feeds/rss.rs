@@ -35,7 +35,7 @@ pub struct FeedEntry {
 }
 
 impl FeedEntry {
-    /// `(top_image, images)` for [`crate::rsnews::model::Article`], with
+    /// `(top_image, images)` for [`crate::model::Article`], with
     /// `top_image` guaranteed present as the first entry of `images`.
     /// Tolerates manually-built entries that set only one of the two.
     pub(crate) fn image_fields(&self) -> (Option<String>, Vec<String>) {
@@ -173,8 +173,8 @@ fn img_srcs(html: &str, base_link: &str, images: &mut Vec<String>) {
     if !html.to_ascii_lowercase().contains("<img") {
         return;
     }
-    let doc = crate::rsnews::html::Document::parse_html(html);
-    let base = crate::rsnews::util::url::parse(base_link);
+    let doc = crate::html::Document::parse_html(html);
+    let base = crate::util::url::parse(base_link);
     for node in doc.by_tag("img") {
         if doc.attr(node, "width") == Some("1") && doc.attr(node, "height") == Some("1") {
             continue;
@@ -185,8 +185,8 @@ fn img_srcs(html: &str, base_link: &str, images: &mut Vec<String>) {
             continue;
         }
         let resolved = match &base {
-            Some(base) if crate::rsnews::util::url::parse(src).is_none() => {
-                crate::rsnews::util::url::join(base, src)
+            Some(base) if crate::util::url::parse(src).is_none() => {
+                crate::util::url::join(base, src)
             }
             _ => src.to_string(),
         };
