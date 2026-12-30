@@ -6,7 +6,7 @@
 
 use serde_json::Value;
 
-use crate::rsnews::error::{Error, Result};
+use crate::error::{Error, Result};
 
 use super::FeedCache;
 
@@ -116,7 +116,7 @@ pub fn load_user_profile(cache: &dyn FeedCache, user_id: &str) -> Option<UserPro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rsnews::cache::InMemoryCache;
+    use crate::cache::InMemoryCache;
 
     #[test]
     fn roundtrip_and_validation() {
