@@ -7,3 +7,9 @@ __pycache__/
 .venv/
 /build/
 *.egg-info/
+# local bench inputs and byproducts (benches also work without them)
+/feed.xml
+/article.html
+/articles.json
+/rsnews-tui.md
+/rsnews-tui.json
