@@ -6,9 +6,9 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::rsnews::error::Result;
-use crate::rsnews::model::Article;
-use crate::rsnews::process::Cluster;
+use crate::error::Result;
+use crate::model::Article;
+use crate::process::Cluster;
 
 use super::{article_value, cluster_value, write_output};
 

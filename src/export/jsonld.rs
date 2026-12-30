@@ -5,9 +5,9 @@ use std::path::Path;
 
 use serde_json::{Map, Value};
 
-use crate::rsnews::error::Result;
-use crate::rsnews::model::Article;
-use crate::rsnews::process::Cluster;
+use crate::error::Result;
+use crate::model::Article;
+use crate::process::Cluster;
 
 use super::{serialize, write_output};
 

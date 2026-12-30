@@ -2,9 +2,9 @@
 
 use std::path::Path;
 
-use crate::rsnews::error::Result;
-use crate::rsnews::model::Article;
-use crate::rsnews::process::Cluster;
+use crate::error::Result;
+use crate::model::Article;
+use crate::process::Cluster;
 
 use super::write_output;
 

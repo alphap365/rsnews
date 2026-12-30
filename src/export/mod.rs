@@ -7,23 +7,29 @@
 //! etc.) over `Article` / `process::Cluster`.
 
 pub mod csv;
+pub mod digest;
+pub mod feed;
 pub mod json;
 pub mod jsonld;
 pub mod markdown;
+pub mod ndjson;
 pub mod text;
 
 use std::path::Path;
 
 use serde_json::Value;
 
-use crate::rsnews::error::Result;
-use crate::rsnews::model::Article;
-use crate::rsnews::process::Cluster;
+use crate::error::Result;
+use crate::model::Article;
+use crate::process::Cluster;
 
 pub use csv::{to_csv, to_csv_clusters, CsvOptions};
+pub use digest::{to_html_digest, to_html_digest_clusters};
+pub use feed::{to_atom, to_json_feed, to_rss};
 pub use json::{to_json, to_json_clusters, JsonOptions};
 pub use jsonld::{to_jsonld, to_jsonld_clusters};
 pub use markdown::{to_markdown, to_markdown_clusters, MarkdownOptions};
+pub use ndjson::{to_ndjson, to_ndjson_clusters};
 pub use text::{to_text, to_text_clusters};
 
 pub(crate) fn write_output(path: &Path, content: &str) -> Result<()> {

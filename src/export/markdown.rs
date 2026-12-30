@@ -2,11 +2,11 @@
 
 use std::path::Path;
 
-use crate::rsnews::error::Result;
-use crate::rsnews::model::Article;
-use crate::rsnews::process::Cluster;
-use crate::rsnews::util::dates;
-use crate::rsnews::util::text::is_word_char;
+use crate::error::Result;
+use crate::model::Article;
+use crate::process::Cluster;
+use crate::util::dates;
+use crate::util::text::is_word_char;
 
 use super::write_output;
 
