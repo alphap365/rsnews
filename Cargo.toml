@@ -1,14 +1,33 @@
 [package]
 name = "rsnews"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 # 1.89 floor comes from feed-rs's uuid dependency (uuid 1.30).
 rust-version = "1.89"
 description = "News fetching, extraction, ranking and clustering (pure-Rust dependencies)"
 default-run = "rsnews"
 repository = "https://github.com/alphap365/rsnews"
-homepage = "https://github.com/alphap365/rsnews"
+documentation = "https://docs.rs/rsnews"
 license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["news", "rss", "google-news", "article-extraction", "cli"]
+categories = ["command-line-utilities", "web-programming", "text-processing"]
+exclude = [
+    "python/",
+    "dist/",
+    "build/",
+    ".venv/",
+    ".cache/",
+    ".github/",
+    "scripts/",
+    "uv.lock",
+    "MANIFEST.in",
+    "setup.py",
+    "pyproject.toml",
+]
+
+[package.metadata.docs.rs]
+all-features = true
 
 # Pure-Rust crates only (rustls TLS, no openssl-sys / libxml FFI).
 # Migration map and phases: see docs/ARCHITECTURE.md. Dependencies are added
@@ -31,34 +50,55 @@ scraper = "0.29.0"
 feed-rs = "3.1.0"
 fancy-regex = "0.22.0"
 clap = { version = "4.6.10", features = ["derive"] }
+clap_complete = "4.6.12"
+clap_mangen = "0.3.4"
 redb = "4.1.0"
 rmcp = { version = "3.17.0", optional = true, default-features = false, features = ["server", "transport-io", "macros"] }
 tokio = { version = "1", optional = true, features = ["rt-multi-thread", "macros"] }
 encoding_rs = "0.8.44"
 whatlang = "0.18.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"], optional = true }
+tiny_http = { version = "0.12.0", default-features = false, optional = true }
+tantivy = { version = "0.27.0", optional = true, default-features = false, features = ["mmap", "stopwords", "lz4-compression", "stemmer"] }
+pdf-extract = { version = "0.12.1", optional = true }
 
 # Mirrors the Python extras (pyproject [project.optional-dependencies]):
 # js = Playwright rendering (no pure-Rust equivalent; stays Unsupported),
-# nlp = whatlang/BM25 helpers, mcp = rmcp server, tui = ratatui front-end.
+# nlp = whatlang/BM25 helpers, mcp = rmcp server, tui = ratatui front-end,
+# serve = local JSON/SSE HTTP API, index = Tantivy offline index,
+# pdf = pure-Rust PDF text extraction.
 [features]
 default = []
 js = []
 nlp = []
 mcp = ["dep:rmcp", "dep:tokio"]
-tui = []
+tui = ["dep:ratatui"]
+serve = ["dep:tiny_http"]
+index = ["dep:tantivy"]
+pdf = ["dep:pdf-extract"]
+full = ["mcp", "tui", "serve", "index", "pdf"]
 
 [lib]
 name = "rsnews"
-path = "src/lib.rs"
-
-[[bin]]
-name = "rsnews"
-path = "src/main.rs"
 
 [[bin]]
 name = "rsnews-mcp"
-path = "src/bin/rsnews_mcp.rs"
+path = "src/bin/rsnews-mcp.rs"
 required-features = ["mcp"]
+
+[[bench]]
+name = "feed"
+harness = false
+
+[[bench]]
+name = "extract"
+harness = false
+
+[[bench]]
+name = "pipeline"
+harness = false
 
 [profile.release]
 lto = true
